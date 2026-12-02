@@ -33,9 +33,9 @@ def test_boiler_aging_is_sh_and_ticket_issued():
     assert s.defect_type == "HVAC"
     assert s.liability_verdict == "SH_REPAIR"
     assert "SH 부담" in replies[3]
-    # 웹 주소를 비웠으므로 문자를 못 보내고 임시 접수번호로 끝난다
+    # 웹 주소를 비웠으므로 내부적으로는 임시 접수번호가 생성되고, 고객 통화 멘트에는 접수번호를 읽지 않는다
     assert orc.state == DialogueState.TICKET_ISSUED and s.ticket_id and s.ticket_error
-    assert "임시 접수번호" in replies[4]
+    assert "방문 점검 접수를 해드리도록 하겠습니다" in replies[4] and s.ticket_id not in replies[4]
 
 
 def test_name_in_separate_turn():
@@ -94,7 +94,8 @@ def test_consent_registers_complaint_and_ends(monkeypatch):
     assert orc.state == DialogueState.TICKET_ISSUED and s.ticket_registered
     assert s.ticket_id == "MW-20261126-0001" and s.complaint_id == "c1" and s.contractor_name == "바른배관설비"
     r = replies[4]
-    assert "MW-20261126-0001" in r and "업체와 방문 일정을 조율" in r and "010-****-1234" in r
+    assert "방문 점검 접수를 해드리도록 하겠습니다" in r and "업체와 방문 일정을 조율" in r
+    assert "MW-20261126-0001" not in r and "010-****" not in r
     assert not r.rstrip().endswith("?")                       # 통화를 끝내는 문장 (다시 묻지 않음)
     assert "업체와 방문 일정을 조율" in orc.handle_utterance("네?")   # 종료 후 말을 걸어도 같은 안내
 
@@ -248,3 +249,80 @@ def test_question_skips_llm_extraction():
     assert orc.llm.calls["extract"] == before["extract"]          # 질문 종류는 규칙으로 판별
     assert orc.llm.calls["reply"] == before["reply"] + 1           # 답변 문장만 LLM이 다듬음 (가짜 LLM은 빈 답 → 규칙 문장)
     assert "점검" in reply
+
+
+def test_negated_damage_not_classified_as_damage():
+    from backend import rag
+    d = rag.decide(
+        "1-4-11",
+        "파손은 없어. 그냥 올때부터 때가 끼어있었어",
+        "화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어",
+        "2020-01-01",
+    )
+    assert "파손" not in d.causes and "오염" in d.causes and d.decided_by == "오염"
+
+
+def test_since_move_in_old_date_and_persisting_complaint_closes():
+    orc = DialogueOrchestrator(use_llm=False)
+    orc.start_call()
+    orc.handle_utterance("101동 1103호 홍길동입니다")
+    orc.handle_utterance("화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어")
+    reply = orc.handle_utterance("파손은 없어. 그냥 올때부터 때가 끼어있었어")
+    assert "2020-01-01" in reply and "오래" in reply
+    assert "방문 점검 접수를 진행해 드릴까요" not in reply
+    assert orc.state == DialogueState.ADVISE_COST
+
+    # 계속 항의하면 담당 직원 확인 후 연락 안내 후 통화 종료 (방문 티켓 발행 안 함)
+    close_reply = orc.handle_utterance("아니 진짜 올 때부터 그랬다니까요 너무하네 어떻게 좀 해줘요")
+    assert "담당 직원" in close_reply and "확인" in close_reply
+    assert orc.state == DialogueState.CLOSED
+    assert orc.session.ticket_id is None
+
+
+def test_tenant_pay_acknowledged_closes_without_ticket():
+    orc = DialogueOrchestrator(use_llm=False)
+    orc.start_call()
+    orc.handle_utterance("101동 1103호 홍길동입니다")
+    orc.handle_utterance("화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어")
+    orc.handle_utterance("파손은 없어. 그냥 올때부터 때가 끼어있었어")
+    close_reply = orc.handle_utterance("네 알겠어요 제가 청소할게요")
+    assert orc.state == DialogueState.CLOSED
+    assert orc.session.ticket_id is None
+    assert "감사합니다" in close_reply
+
+
+def test_negated_freeze_and_damage_is_sh_repair():
+    from backend import rag
+    d = rag.decide(
+        "1-9-11",
+        "최근에 동파나 충격은 없었어. 그냥 갑작스럽게 그렇게 되었어.",
+        "보일러가 돌아가는 소리는 나는데 온수가 안나와",
+        "2021-04-10",
+    )
+    assert "동파" not in d.causes and "파손" not in d.causes
+    assert d.verdict == "SH_REPAIR"
+
+
+def test_fluorescent_light_and_bathroom_door_aliases():
+    from backend import rag
+    light = rag.search_policy("거실 천장에 있는 형광등이 자꾸 깜빡거리다가 안 켜져요")[0]
+    assert light["id"] == "1-7-04"
+    door = rag.search_policy("아니 화장실 문짝이 뻑뻑해가지고 잘 안 닫혀. 밑에가 바닥에 질질 끌려")[0]
+    assert door["id"] == "1-1-13"
+
+
+def test_doorlock_battery_already_replaced_and_urgent_consent(monkeypatch):
+    monkeypatch.setattr(
+        "backend.dialogue.orchestrator.create_ticket",
+        lambda s: {"registered": True, "ticket_id": "MW-99", "complaint_id": "c99", "contractor_name": "열쇠업체"},
+    )
+    orc = DialogueOrchestrator(use_llm=False)
+    orc.start_call()
+    orc.handle_utterance("103동 1204호 홍길동입니다")
+    orc.handle_utterance("현관 디지털 도어록이 갑자기 먹통이라 문이 안 잠겨요")
+    orc.handle_utterance("새 건전지로 다 갈아 끼워 봤는데도 아예 불도 안 들어오고 소리도 안 나요. 충격 준 적도 없고요")
+    assert orc.session.liability_verdict == "SH_REPAIR"
+    orc.handle_utterance("네 빨리 기사님 접수 부탁드려요")
+    assert orc.state == DialogueState.TICKET_ISSUED
+
+

@@ -69,10 +69,10 @@ def _setting(name: str, default: str) -> str:
 # ── Gemini 안정화 설정 ──
 # 모델은 '-latest' 별칭 대신 버전을 고정한다 (별칭은 모델이 바뀌어도 모르고 지나감. 26.11.24 기준 -latest = 3.5-flash-lite)
 GEMINI_MODEL = _setting("GEMINI_MODEL", "gemini-3.5-flash-lite")
-# 한 번 호출을 기다리는 최대 시간(초). 넘으면 규칙 문장으로 답한다. 정상 응답은 보통 1~2초
-GEMINI_TIMEOUT = float(_setting("GEMINI_TIMEOUT", "4"))
-# 시간 초과·서버 오류(5xx, 429)가 나면 이 시간(초) 동안 Gemini를 부르지 않고 바로 규칙 모드로 답한다
-GEMINI_COOLDOWN = float(_setting("GEMINI_COOLDOWN", "60"))
+# 한 번 호출을 기다리는 최대 시간(초). 4초는 콜드 스타트/긴 프롬프트에서 너무 쉽게 끊겨 8초로 여유 확보
+GEMINI_TIMEOUT = float(_setting("GEMINI_TIMEOUT", "8"))
+# 시간 초과·서버 오류(5xx, 429)가 나면 이 시간(초) 동안만 잠시 쉬고 바로 Gemini 복귀 (60초 → 10초)
+GEMINI_COOLDOWN = float(_setting("GEMINI_COOLDOWN", "10"))
 
 # 프로세스 전체가 공유하는 상태: Gemini가 혼잡하면 다른 통화도 기다리지 않게 한다
 _down_until = 0.0
@@ -210,6 +210,58 @@ class GeminiClient:
         except Exception:
             return None
 
+    def analyze_cause_and_probe(
+        self,
+        symptom: str,
+        facility_name: str,
+        facility_criteria: str,
+        cause_history: str,
+        user_utterance: str,
+        probe_count: int,
+    ) -> Dict[str, Any]:
+        """고장 경위가 비용 판정을 내리기에 충분한지 LLM으로 세밀하게 분석하고, 부족하면 추가 질문을 생성한다."""
+        system_instruction = (
+            "너는 SH 시설물 민원 접수 센터의 베테랑 AI 상담원 겸 원인 분석가야.\n"
+            "거주자가 말한 증상과 고장 경위를 보고, 아래 [기준표 판정 기준]에 따라 SH 부담인지 거주자 부담인지 "
+            "정확히 가리기 위해 추가로 캐물어야 할지 판단하고 JSON으로만 응답해.\n\n"
+            "[판단 원칙]\n"
+            "1. '동파나 충격은 없었어', '파손은 없어'처럼 부정(없다/아니다)한 원인은 절대 원인으로 잡지 마. "
+            "   오히려 갑작스럽게 안 되는 '작동불량'이나 '노후'로 정확히 분류해.\n"
+            "2. 거주자는 일반인이므로 추가 질문(follow_up_question)을 할 때 에러코드, 모델명 같은 어려운 전문 용어는 절대 묻지 마. "
+            "   일상적인 현상(온수도 안 나오는지, 전원은 켜져 있는지 등)만 편하게 물어봐.\n"
+            "3. 현재까지 들은 내용만으로는 SH 부담(작동불량, 노후, 탈락 등)인지 거주자 부담(파손, 동파, 소모품/청소, 오염 등)인지 "
+            "   아직 세밀한 확인이 더 필요하다고 판단되면, need_more_info를 true로 하고 부드럽고 구체적인 질문 1가지만 follow_up_question에 적어줘.\n"
+            "4. 단, 이미 동파·파손 여부나 발생 경위가 충분히 확인되어 판정할 수 있거나, probe_count가 2 이상이면 "
+            "   반드시 need_more_info를 false로 해.\n"
+            "5. clean_cause에는 부정된 단어('동파', '충격', '파손' 등 고객이 아니라고 한 말)는 아예 적지 말고, "
+            "   실제 확인된 현상과 원인만 적어줘 (예: '온수 및 난방 안 됨, 갑작스러운 작동불량').\n"
+            "6. 주의: 형광등·전등의 전구/램프(알) 수명이 다했거나 한 번도 안 갈아본 경우, 또는 도어록 건전지를 아직 안 갈아본 경우는 "
+            "   시설물 본체 '노후'가 아니라 소모품 미교체이므로 절대 '노후'로 분류하지 말고 '작동불량'(등기구) 또는 '소모·청소'로 분류해.\n\n"
+            "JSON 형식:\n"
+            "{\n"
+            "  \"need_more_info\": true 또는 false,\n"
+            "  \"follow_up_question\": \"추가로 캐물을 자연스러운 1~2문장 질문 (need_more_info가 false면 빈 문자열)\",\n"
+            "  \"clean_cause\": \"실제 확인된 원인 요약\",\n"
+            "  \"suspected_category\": \"작동불량|노후|파손|동파|오염|소모·청소|누수|막힘|불명\"\n"
+            "}"
+        )
+        user_prompt = (
+            f"[시설물]: {facility_name}\n"
+            f"[기준표 판정 기준]: {facility_criteria}\n"
+            f"[초기 증상]: {symptom}\n"
+            f"[지금까지 파악된 경위]: {cause_history}\n"
+            f"[방금 거주자 말]: \"{user_utterance}\"\n"
+            f"[추가 질문 횟수(probe_count)]: {probe_count}"
+        )
+        res_text = self.call_gemini(system_instruction, user_prompt, json_mode=True)
+        if not res_text:
+            return {}
+        try:
+            data = json.loads(res_text)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
     def generate_natural_reply(self, state: str, session: Dict[str, Any], fact_guidance: str, user_utterance: str) -> str:
         system_instruction = (
             "너는 SH 시설물 민원 접수 센터의 전문적이고 따뜻한 AI 상담원이야.\n"
@@ -221,7 +273,9 @@ class GeminiClient:
             "4. 고장 경위나 파손/충격/동파 여부는 [상담 지침]이 물어보라고 할 때만 자연스럽고 부담 없게 물어봐.\n"
             "5. 반드시 문장을 끝까지 온전하게 완성해. 질문은 [상담 지침]이 시킨 것 하나만 하고, "
             "지침에 없으면 방문 접수 의사를 묻지 마.\n"
-            "6. 2~3문장 이내로 편안하고 부드러운 음성 대화체('~해요', '~드릴게요')로 답변해줘."
+            "6. 절대 '기준표에 따르면', '기준표상', '별표에 의하면' 같은 딱딱한 내부 행정 용어를 쓰지 말고, "
+            "'비용 부담의 경우'처럼 자연스러운 전화 상담 표현으로 말해. 시설물 이름도 '개별보일러' 대신 고객이 말한 '보일러'처럼 일상 용어로 부르고, "
+            "줄바꿈 없이 2~3문장 이내의 부드러운 음성 대화체('~해요', '~드릴게요')로 답변해줘."
         )
 
         user_prompt = (

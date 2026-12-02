@@ -47,6 +47,10 @@ class SessionData(BaseModel):
     liability_reason: Optional[str] = Field(None, description="판정 근거 (기준표 원문)")
     liability_explanation: Optional[str] = Field(None, description="거주자에게 안내한 판정 설명")
     resident_cost_possible: bool = Field(False, description="사용자 부주의 시 거주자 비용 발생 가능성 여부")
+    claims_since_move_in: bool = Field(False, description="입주할 때부터 있었던 하자라고 주장했는지")
+    advise_retry: int = Field(0, description="비용 안내 후 추가 응대/항의 횟수")
+    probe_count: int = Field(0, description="원인/경위 세부 확인 질문 횟수")
+    visit_offered: bool = Field(True, description="현재 턴에서 기사 방문 점검 접수를 제안했는지")
 
     # 4. 접수 (관리자 웹에 민원 등록. 방문 일정은 관리자가 업체와 조율해 거주자에게 문자로 보냄)
     ticket_id: Optional[str] = Field(None, description="접수번호 (관리자 웹 등록 시 웹의 접수번호, 실패 시 임시 번호)")

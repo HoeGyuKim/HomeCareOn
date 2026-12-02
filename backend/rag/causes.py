@@ -51,9 +51,11 @@ RESIDENT_PATTERNS: dict[str, re.Pattern] = {
     ),
 }
 
-# 부주의를 부정하는 말: "충격 준 적 없어요", "떨어뜨린 건 아니고", "깨진 건 아니에요"
+# 부주의를 부정하는 말: "충격 준 적 없어요", "떨어뜨린 건 아니고", "파손은 없어", "동파나 충격은 없었어"
 NEGATION_AFTER = re.compile(
-    r"[^.,!?]{0,10}?\s?(적|일|건|거|것)\s?(은|는|이|도|이나)?\s?(전혀\s?)?(없|아니|안\s?했)|\S{0,3}지\s?않"
+    r"(?:[^.,!?]{0,12}?\s?(?:적|일|건|거|것)\s*(?:은|는|이|가|도|이나)?\s*|"
+    r"(?:(?:이나|나|또는|랑|이랑|및|,)\s*[가-힣\s]{1,10}?)?(?:은|는|이|가|도|이나)?\s*)"
+    r"(?:전혀\s*)?(?:없|아니|안\s?했)|\S{0,3}지\s?않"
 )
 NEGATION_BEFORE = re.compile(r"(안|않|없|전혀)\s?$")
 
@@ -83,7 +85,7 @@ CARELESS_MALFUNCTION = re.compile(r"부주의|사용상|관리소홀")
 
 
 def _negated(text: str, start: int, end: int) -> bool:
-    return bool(NEGATION_AFTER.match(text[end:end + 12]) or NEGATION_BEFORE.search(text[max(0, start - 4):start]))
+    return bool(NEGATION_AFTER.match(text[end:end + 20]) or NEGATION_BEFORE.search(text[max(0, start - 4):start]))
 
 
 def classify_resident(text: str) -> set[str]:
@@ -97,12 +99,18 @@ def classify_resident(text: str) -> set[str]:
                 continue
             found.add(cat)
             break
-    # "건전지 갈아도 안 돼요": 소모품은 이미 바꿨으니 소모품 문제가 아니다
+    # "건전지 갈아도 안 돼요", "새 건전지로 다 갈아 끼워 봤는데도 안 돼요": 소모품은 이미 바꿨으니 소모품 문제가 아니다
     if CONSUMABLE in found and re.search(
-        r"(전구|형광등|램프|건전지|배터리|필터|패킹)\S{0,3}\s?(갈|바꿔|바꾸|교체|새로)\S{0,4}\s?(도|봤|봐도|했는데|줬는데)", text
+        r"(전구|형광등|램프|건전지|배터리|필터|패킹)\S{0,3}(?:\s+\S+){0,2}\s*(갈|바꿔|바꾸|교체|새로|끼워)(?:\s*\S+){0,2}\s*(도|봤|봐도|했는데|줬는데|는데도)",
+        text,
     ):
         found.discard(CONSUMABLE)
         found.add(MALFUNCTION)
+    # "애가 물티슈를 많이 넣어서 막혔어요": 물리적 파손 표현이 없으면 막힘이지 파손이 아니다
+    if DAMAGE in found and CLOG in found and not re.search(
+        r"깨뜨|깼|깨졌|깨져|부숴|부쉈|부서|부셔|부러|파손|망가뜨", text
+    ):
+        found.discard(DAMAGE)
     # "오래돼서 저절로 깨졌어요": 본인이 했다는 말이 없으면 자연적 손상으로 본다
     if DAMAGE in found and OLD in found and not re.search(
         r"제가|실수|애가|아이가|애들이|떨어뜨|떨궈|부딪|세게\s?쳤|쳐서|던져|던졌|찢었|부쉈|깨뜨", text

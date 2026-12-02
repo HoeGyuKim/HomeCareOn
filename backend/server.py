@@ -130,11 +130,11 @@ def rag_decide(body: DecideRequest):
 
 
 @app.get("/api/tts")
-async def get_tts(text: str, voice: str = "ko-KR-SunHiNeural"):
-    """자연스러운 한국어 신경망(Neural) 음성 합성 스트리밍 (edge-tts)"""
+async def get_tts(text: str, voice: str = "ko-KR-HyunsuMultilingualNeural"):
+    """자연스러운 한국어 신경망(Neural) 음성 합성 실시간 스트리밍 (edge-tts)"""
     import re
     import edge_tts
-    from fastapi.responses import Response
+    from fastapi.responses import StreamingResponse
 
     clean_text = text.strip()
     if not clean_text:
@@ -146,12 +146,13 @@ async def get_tts(text: str, voice: str = "ko-KR-SunHiNeural"):
     clean_text = re.sub(r"https?://\S+", "", clean_text)
 
     comm = edge_tts.Communicate(clean_text, voice)
-    audio_chunks = []
-    async for chunk in comm.stream():
-        if chunk["type"] == "audio":
-            audio_chunks.append(chunk["data"])
 
-    return Response(content=b"".join(audio_chunks), media_type="audio/mpeg")
+    async def audio_stream():
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                yield chunk["data"]
+
+    return StreamingResponse(audio_stream(), media_type="audio/mpeg")
 
 
 _whisper_model = None
@@ -202,7 +203,13 @@ async def post_stt(file: UploadFile = File(...)):
 
     try:
         model = _get_whisper_model()
-        segments, info = model.transcribe(tmp_path, language="ko", beam_size=5, initial_prompt=WHISPER_PROMPT)
+        segments, info = model.transcribe(
+            tmp_path,
+            language="ko",
+            beam_size=1,
+            condition_on_previous_text=False,
+            initial_prompt=WHISPER_PROMPT,
+        )
         text = " ".join([segment.text for segment in segments]).strip()
         return {
             "text": text,

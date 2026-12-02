@@ -4,7 +4,7 @@ import { DIALOGUE_API_URL } from "@/lib/agent/dialogue-engine";
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const text = searchParams.get("text");
-  const voice = searchParams.get("voice") || "ko-KR-SunHiNeural";
+  const voice = searchParams.get("voice") || "ko-KR-HyunsuMultilingualNeural";
 
   if (!text) {
     return new Response("Missing text parameter", { status: 400 });
@@ -21,8 +21,7 @@ export async function GET(request: NextRequest) {
       return new Response(errText, { status: res.status });
     }
 
-    const audioBuffer = await res.arrayBuffer();
-    return new Response(audioBuffer, {
+    return new Response(res.body, {
       status: 200,
       headers: {
         "Content-Type": "audio/mpeg",

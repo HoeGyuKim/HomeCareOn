@@ -61,14 +61,14 @@ def test_search_and_decide(symptom, cause, move_in, item_id, verdict):
 
 
 def test_explanation_reads_both_columns_of_table():
-    """안내 문장은 항상 기준표의 임대인·임차인 칸을 함께 읽어 준다."""
+    """안내 문장은 항상 비용 부담 기준의 임대인·임차인 칸을 함께 읽어 준다."""
     d = decide("1-4-15", "실수로 뭘 빠뜨렸어요", "세면대 물이 안 빠져요", OLD, today=TODAY)
     assert d.decided_by == "막힘"
-    assert "기준표상" in d.explanation
+    assert "비용 부담의 경우" in d.explanation
     assert "노후" in d.explanation and "막힘" in d.explanation   # 임대인 칸, 임차인 칸
     d = decide("1-4-15", "망치로 쳐서 깨뜨렸어요", "세면대 배수관이 깨졌어요", OLD, today=TODAY)
     assert d.verdict == TENANT_PAY and "P09" in d.principles   # 표에 '파손' 칸이 없으면 제2장 원칙
-    assert "기준표상" in d.explanation
+    assert "비용 부담의 경우" in d.explanation
 
 
 def test_unknown_facility_returns_nothing():

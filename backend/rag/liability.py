@@ -102,15 +102,15 @@ def _josa(word: str, with_batchim: str, without: str) -> str:
 
 
 def _table_line(name: str, land: str, tenant: str) -> str:
-    """기준표 해당 항목을 그대로 읽어 주는 문장."""
+    """비용 부담 기준을 자연스러운 구어체로 읽어 주는 문장."""
     subj = _josa(name, "은", "는")
     if land and tenant:
-        return f"기준표상 {subj} {_josa(land, '이면', '면')} SH 부담, {_josa(tenant, '이면', '면')} 거주자 부담입니다."
+        return f"비용 부담의 경우, {subj} {_josa(land, '이면', '면')} SH 부담, {_josa(tenant, '이면', '면')} 거주자 부담입니다."
     if land:
-        return f"기준표상 {subj} {_josa(land, '이면', '면')} SH 부담이고, 거주자 부담 항목은 없습니다."
+        return f"비용 부담의 경우, {subj} {_josa(land, '이면', '면')} SH 부담이고, 거주자 부담 항목은 없습니다."
     if tenant:
-        return f"기준표상 {subj} {_josa(tenant, '이면', '면')} 거주자 부담이고, SH 부담 항목은 없습니다."
-    return f"기준표에 {name}의 부담 기준이 따로 적혀 있지 않습니다."
+        return f"비용 부담의 경우, {subj} {_josa(tenant, '이면', '면')} 거주자 부담이고, SH 부담 항목은 없습니다."
+    return f"비용 부담의 경우, {name}의 부담 기준이 따로 정해져 있지 않습니다."
 
 
 GENERIC_PART = {"기타부품", "본체", "부속품", "기타", "부속부품"}
@@ -141,7 +141,7 @@ def inspection_note(item: Item | None, move_in_date: str | date | None = None, t
     head = ("원인은 직접 판단하지 않으셔도 됩니다. 접수하시면 기사님이 방문해 {what} 상태를 점검하고, "
             "SH 담당 직원이 점검 결과를 검토해 최종 부담을 결정합니다.")
     if item is None:
-        return head.format(what="시설물") + " 기준표에 바로 해당하는 항목이 없어 담당 직원이 기준을 확인해 안내해 드립니다."
+        return head.format(what="시설물") + " 별도 기준이 정해져 있지 않은 항목은 담당 직원이 확인해 안내해 드립니다."
     recent = is_recent(move_in_date, today)
     land = _say([e for e in item.landlord if not (e.timing and not recent)])
     tenant = _say(item.tenant)
@@ -151,7 +151,7 @@ def inspection_note(item: Item | None, move_in_date: str | date | None = None, t
     elif land:
         tail = f" 점검에서 {_ro(land)} 확인되면 SH 부담입니다."
     elif tenant:
-        tail = f" 기준표상 이 항목은 {_ro(tenant)} 확인되면 {payer}입니다."
+        tail = f" 비용 부담의 경우 이 항목은 {_ro(tenant)} 확인되면 {payer}입니다."
     else:
         tail = ""
     return head.format(what=speak_name(item)) + tail
