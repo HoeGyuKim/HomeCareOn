@@ -326,3 +326,78 @@ def test_doorlock_battery_already_replaced_and_urgent_consent(monkeypatch):
     assert orc.state == DialogueState.TICKET_ISSUED
 
 
+
+
+# ── 동 번호 규칙: 첫 자리는 단지, 뒤는 동 (102동 = 1단지 2동, 512동 = 5단지 12동) ──────────
+
+@pytest.mark.parametrize("text,dong,ho", [
+    ("2동 104호고 김철수야", "102동", "104호"),        # 단지를 빼고 말하면 1단지
+    ("24동 501호", "124동", "501호"),
+    ("5단지 12동 302호", "512동", "302호"),
+    ("오단지 십이동 삼백이호", "512동", "302호"),
+    ("103동 1204호", "103동", "1204호"),               # 이미 3자리면 그대로
+    ("백삼 동 천이백사 호요", "103동", "1204호"),
+])
+def test_dong_uses_danji_rule(text, dong, ho):
+    from backend.dialogue.korean_number import extract_dong_ho
+    assert extract_dong_ho(text) == (dong, ho)
+
+
+def test_unregistered_household_uses_spoken_name():
+    """세대 DB에 없는 세대는 말한 성함으로 진행하고(다른 이름으로 부르지 않음), 접수에 본인 확인 필요를 남긴다."""
+    orc, replies = talk("2동 104호고 김철수야")
+    s = orc.session
+    assert (s.building, s.unit, s.resident_name) == ("102동", "104호", "김철수")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert "홍길동" not in replies[1]
+    assert s.household_registered is False and not s.is_resident_verified
+    assert tools._complaint_payload(s.model_dump())["aiSummary"].startswith("[세대 DB 미등록")
+
+
+def test_name_mismatch_does_not_reveal_registered_name():
+    orc, replies = talk("103동 1204호 김철수")
+    assert orc.state == DialogueState.IDENTIFY_RESIDENT
+    assert "홍길동" not in replies[1] and "일치하지 않습니다" in replies[1]
+
+
+# ── 천장 누수 / 시설물 정정 ───────────────────────────────
+
+def test_living_room_ceiling_leak_is_sh():
+    orc, replies = talk("103동 1204호 홍길동", "거실 천정 누수", "어제부터요, 위층에서 물이 새는 것 같아요")
+    s = orc.session
+    assert s.facility_item_id == "1-1-02" and s.liability_verdict == "SH_REPAIR"
+    assert "화장실" not in replies[2] and "화장실" not in replies[3]
+    assert "거실" in replies[3] and "SH 부담" in replies[3]
+
+
+def test_correcting_facility_rejudges_instead_of_cancelling():
+    orc, replies = talk(
+        "103동 1204호 홍길동", "화장실 천장 합판이 처졌어요", "어제부터 그랬어요",
+        "화장실이 아니라 안방 천정 누수야",
+    )
+    s = orc.session
+    assert orc.state == DialogueState.ADVISE_COST          # 접수 취소(CLOSED)가 아님
+    assert s.facility_item_id == "1-1-02" and s.liability_verdict == "SH_REPAIR"
+    assert "취소" not in replies[-1] and "안방" in replies[-1]
+    # 정정 후에도 접수할 수 있다
+    orc.handle_utterance("네 접수해 주세요")
+    assert orc.state == DialogueState.TICKET_ISSUED
+
+
+def test_vague_correction_asks_again():
+    orc, replies = talk("103동 1204호 홍길동", "화장실 천장 합판이 처졌어요", "어제부터 그랬어요", "그게 아니라요")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert "다시" in replies[-1] and "취소" not in replies[-1]
+
+
+def test_correction_during_cause_question():
+    orc, replies = talk("103동 1204호 홍길동", "화장실 천장 합판이 처졌어요", "화장실 말고 거실 천장에서 물이 새요")
+    assert orc.state == DialogueState.PROBE_CAUSE and orc.session.facility_item_id == "1-1-02"
+
+
+def test_negating_a_cause_is_not_a_correction():
+    """'충격은 아니고'는 원인 부정이지 시설물 정정이 아니다. '아니요'는 그대로 접수 거절."""
+    orc, replies = talk("103동 1204호 홍길동", "보일러에서 온수가 안 나와요", "충격은 아니고 그냥 갑자기 안 나와요")
+    assert orc.state == DialogueState.ADVISE_COST and orc.session.facility_item_id == "1-9-11"
+    orc.handle_utterance("아니요 괜찮아요")
+    assert orc.state == DialogueState.CLOSED

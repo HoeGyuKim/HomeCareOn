@@ -33,8 +33,24 @@ NOISE = re.compile(
 )
 
 
+# 방 이름(화장실 제외)을 말했는데 화장실 항목이 뽑히지 않게 한다. "거실 천장 누수" → 화장실 천정 항목 X
+ROOM_HINT = re.compile(r"거실|안방|작은\s?방|큰\s?방|아이\s?방|침실|드레스룸|주방|부엌|(?<![가-힣])방\s?(?:천|벽|바닥)")
+BATH_HINT = re.compile(r"화장실|욕실|욕조|변기|세면|샤워")
+ROOM_MISMATCH_PENALTY = 0.05
+
+# 천장·벽에서 물이 샌다는 말이면 '천정,벽체' 항목 중 임대인 칸에 '누수'가 있는 항목(도배지, 화장실 석고보드 등)을 앞으로.
+# 글자 n-gram만으로는 '거실 천장에서 물이 떨어져요'가 천장 에어컨·전등과 헷갈린다.
+LEAK_HINT = re.compile(r"누수|새요|새는|샌다|새서|새고|물이?\s?(?:떨어|흘러|흐르|스며|번져|고여)|젖|축축")
+SURFACE_HINT = re.compile(r"천[장정]|벽(?!지)")
+# 천장에 달린 설비를 말하면('천장 에어컨에서 물이 떨어져요') 그 설비 문제이므로 천장·벽 누수로 보지 않는다
+CEILING_DEVICE = re.compile(r"에어컨|전등|형광등|조명|(?<![가-힣])등(?:이|에서|이요)?(?![가-힣])|환풍기|환기|팬|스프링클러|감지기|점검구|등기구")
+SURFACE_LEAK_BOOST = 3.0
+
+
 def _clean(text: str) -> str:
     text = re.sub(r"\([^)]*\)", " ", text)
+    # 기준표는 '천정', 거주자는 주로 '천장'이라고 말한다. 글자 n-gram이 서로 안 맞으므로 한쪽으로 통일
+    text = text.replace("천장", "천정")
     return re.sub(r"[^가-힣A-Za-z0-9]", "", text)
 
 
@@ -81,6 +97,10 @@ class Retriever:
         if not q:
             return []
         common_hint = bool(COMMON_HINT.search(query))
+        other_room = bool(ROOM_HINT.search(query)) and not BATH_HINT.search(query)
+        surface_leak = bool(
+            LEAK_HINT.search(query) and SURFACE_HINT.search(query) and not CEILING_DEVICE.search(query)
+        )
         scored = []
         for item, doc, dl in zip(self.items, self.docs, self.lengths):
             if zone and item.zone != zone:
@@ -95,6 +115,10 @@ class Retriever:
                 continue
             if item.zone == "공용" and not common_hint:
                 s *= COMMON_PENALTY
+            if other_room and item.minor == "화장실":
+                s *= ROOM_MISMATCH_PENALTY
+            if surface_leak and "천정,벽체" in item.path and "누수" in item.landlord_raw:
+                s *= SURFACE_LEAK_BOOST
             scored.append(Candidate(item, s))
         scored.sort(key=lambda c: c.score, reverse=True)
         return scored[:top_k]

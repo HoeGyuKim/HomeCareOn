@@ -61,25 +61,41 @@ def parse_korean_number(text: str) -> Optional[int]:
     return total if has_digit else None
 
 
+def _number(token: str) -> Optional[int]:
+    return int(token) if token.isdigit() else parse_korean_number(token)
+
+
+def full_dong_number(dong: int, danji: Optional[int] = None) -> int:
+    """SH 동 번호 규칙: 3자리 동 번호의 첫 자리는 단지, 나머지는 동 (102동 = 1단지 2동, 512동 = 5단지 12동).
+    거주자가 단지 없이 '2동', '24동'처럼 짧게 말하면 1단지로 보고 102동, 124동으로 바꾼다.
+    '5단지 12동'처럼 단지를 말하면 512동."""
+    if dong >= 100:
+        return dong
+    return (danji or 1) * 100 + dong
+
+
 def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     사용자 발화에서 동과 호수를 추출합니다.
-    반환값: ("103동", "1204호") 형태의 튜플
+    반환값: ("103동", "1204호") 형태의 튜플. 동은 단지 규칙(full_dong_number)을 적용한 3자리 번호.
     """
+    danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', text)
+    danji = _number(danji_match.group(1)) if danji_match else None
+
     # 1. 아라비아 숫자 형태 먼저 탐색 (예: 103동 1204호)
     dong_match = re.search(r'(\d+)\s*동', text)
     ho_match = re.search(r'(\d+)\s*호', text)
 
-    dong = f"{dong_match.group(1)}동" if dong_match else None
+    dong_num = int(dong_match.group(1)) if dong_match else None
     ho = f"{ho_match.group(1)}호" if ho_match else None
 
     # 2. 한글 수사 형태 탐색 (예: 백삼 동, 천이백사 호 / 일공삼 동)
-    if not dong:
+    if dong_num is None:
         k_dong_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*동', text)
         if k_dong_match:
-            val = parse_korean_number(k_dong_match.group(1))
-            if val is not None:
-                dong = f"{val}동"
+            dong_num = parse_korean_number(k_dong_match.group(1))
+
+    dong = f"{full_dong_number(dong_num, danji)}동" if dong_num else None
 
     if not ho:
         k_ho_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*호', text)

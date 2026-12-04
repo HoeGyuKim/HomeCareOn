@@ -25,6 +25,8 @@ class SessionData(BaseModel):
     resident_name: Optional[str] = Field(None, description="발화된 고객 성함")
     db_resident_name: Optional[str] = Field(None, description="SH DB 상의 계약자 성함")
     is_resident_verified: bool = Field(False, description="DB 상의 이름과 일치 여부")
+    household_key: Optional[str] = Field(None, description="마지막으로 세대 DB를 조회한 '동 호' (동·호수를 고쳐 말하면 다시 조회)")
+    household_registered: Optional[bool] = Field(None, description="세대 DB 등록 여부 (False면 직원 본인 확인 필요)")
     phone: Optional[str] = Field(None, description="연락처")
     apartment_name: Optional[str] = Field(None, description="단지명 (관리자 웹 등록 단지)")
     move_in_date: Optional[str] = Field(None, description="입주일 (YYYY-MM-DD)")

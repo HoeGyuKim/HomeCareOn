@@ -189,10 +189,13 @@ class DialogueOrchestrator:
         if name:
             self.session.resident_name = name
 
-        # 동·호수가 확보되면 DB 조회
-        if self.session.building and self.session.unit and not self.session.db_resident_name:
+        # 동·호수가 확보되면 DB 조회 (동·호수를 고쳐 말하면 다시 조회)
+        key = f"{self.session.building} {self.session.unit}"
+        if self.session.building and self.session.unit and self.session.household_key != key:
             household = lookup_household(self.session.building, self.session.unit)
             if household:
+                self.session.household_key = key
+                self.session.household_registered = household.get("registered", True)
                 self.session.db_resident_name = household.get("resident_name")
                 self.session.phone = household.get("phone")
                 self.session.apartment_name = household.get("apartment_name")
@@ -214,10 +217,10 @@ class DialogueOrchestrator:
 
         # 동, 호수, 성함이 모두 파악된 경우 ➔ DB 비교 검증
         if self.session.building and self.session.unit and self.session.resident_name:
-            db_name = self.session.db_resident_name or "홍길동"
-            # 성함 일치 여부 확인
-            if self.session.resident_name in db_name or db_name in self.session.resident_name:
-                self.session.is_resident_verified = True
+            db_name = self.session.db_resident_name
+            # 성함 일치 여부 확인. 세대 DB에 없는 세대(db_name 없음)는 말한 성함으로 진행하고 접수에 '본인 확인 필요'를 남긴다
+            if not db_name or self.session.resident_name in db_name or db_name in self.session.resident_name:
+                self.session.is_resident_verified = bool(db_name)
                 self.state = DialogueState.ASK_FACILITY
 
                 fact_guidance = (
@@ -231,8 +234,9 @@ class DialogueOrchestrator:
                 self._record_history("Assistant", reply)
                 return reply
             else:
-                # 불일치 시
-                reply = f"말씀해 주신 {self.session.resident_name} 님은 등록된 계약자 성함({db_name})과 다릅니다. 계약자분 성함을 다시 말씀해 주시겠어요?"
+                # 불일치 시. 등록된 계약자 성함은 개인정보라 통화 중에 읽어 주지 않는다
+                reply = (f"말씀해 주신 {self.session.resident_name} 님은 {self.session.building} {self.session.unit}에 "
+                         "등록된 계약자 성함과 일치하지 않습니다. 동, 호수와 계약자분 성함을 다시 한번 말씀해 주시겠어요?")
                 self._record_history("Assistant", reply)
                 return reply
 
@@ -244,12 +248,10 @@ class DialogueOrchestrator:
         """2단계: 고장 시설물 및 증상 청취 ➔ 수선유지 RAG로 기준표 항목 검색 ➔ 3단계 고장 경위 질문"""
         device = nlu_result.get("device")
         symptom = nlu_result.get("symptom") or user_text
-        error_code = nlu_result.get("error_code") or extract_error_code(user_text)
 
         # [도구 API 호출] 수선유지 RAG 검색: 거주자 표현 → 기준표 항목 후보
-        query = " ".join(filter(None, [device, user_text]))
-        candidates = search_facility(query)
-        if not candidates:
+        found = self._select_facility(user_text, device)
+        if not found:
             self.session.facility_retry += 1
             if self.session.facility_retry <= 2:
                 reply = (
@@ -260,6 +262,24 @@ class DialogueOrchestrator:
                 return reply
             # 두 번 넘게 못 찾으면 항목 없이 진행 (판정은 '점검 후 결정')
 
+        self.session.symptom = symptom
+        self.session.error_code = nlu_result.get("error_code") or extract_error_code(user_text)
+        if self._claims_since_move_in(user_text):
+            self.session.claims_since_move_in = True
+
+        # 다음 단계: 전화상으로 노후/부주의 여부 확인 질문
+        self.state = DialogueState.PROBE_CAUSE
+        reply = self._ask_cause_question(user_text)
+        self._record_history("Assistant", reply)
+        return reply
+
+    # 거주자가 말한 방 이름. '공통' 항목(천정·벽체, 바닥 등)은 어느 방인지 붙여 말해야 알아듣기 쉽다
+    ROOM_WORD = re.compile(r"거실|안방|작은\s?방|큰\s?방|아이\s?방|침실|드레스룸|주방|부엌|현관|발코니|베란다")
+
+    def _select_facility(self, user_text: str, device: Optional[str] = None) -> bool:
+        """RAG로 기준표 항목을 골라 세션에 넣는다. 찾으면 True."""
+        query = " ".join(filter(None, [device, user_text]))
+        candidates = search_facility(query)
         chosen = candidates[0] if candidates else None
         if chosen and self._is_ambiguous(candidates) and self.use_llm and self.llm:
             # 1·2순위가 비슷해 헷갈릴 때만 LLM이 검색 후보 중에서 고른다 (없는 항목을 지어내지 못함)
@@ -274,14 +294,16 @@ class DialogueOrchestrator:
             next((x for x in rag.load_items() if x.id == chosen["id"]), None)
             if chosen else None
         )
-        self.session.device_category = device or (speak_name(item_obj) if item_obj else "시설물")
-        self.session.symptom = symptom
-        self.session.error_code = error_code
-        if self._claims_since_move_in(user_text):
-            self.session.claims_since_move_in = True
+        label = speak_name(item_obj) if item_obj else "시설물"
+        room = self.ROOM_WORD.search(user_text)
+        if item_obj and item_obj.minor == "공통" and room:
+            # '천정·벽체 도배지' → '거실 천정·벽체' (거주자가 말한 위치로 안내)
+            label = f"{room.group(0)} {re.sub(r'[(][^)]*[)]', '', item_obj.path[0]).strip().replace(',', '·')}"
+        self.session.device_category = device or label
+        return chosen is not None
 
-        # 다음 단계: 전화상으로 노후/부주의 여부 확인 질문
-        self.state = DialogueState.PROBE_CAUSE
+    def _ask_cause_question(self, user_text: str) -> str:
+        """3단계 질문: 시설물에 맞춰 고장 경위(언제부터, 충격·동파·소모품 등)를 묻는다."""
 
         water_related = bool(
             re.search(
@@ -289,7 +311,22 @@ class DialogueOrchestrator:
                 f"{self.session.facility_name or ''} {user_text}",
             )
         )
-        if water_related:
+        # 천장·벽에서 물이 새는 경우: 충격·동파가 아니라 언제부터, 어디서 새는지를 묻는다
+        ceiling_leak = bool(
+            re.search(r"천[장정]|벽", f"{self.session.facility_name or ''} {user_text}")
+            and re.search(r"누수|새|물이?\s?(떨어|흘러|흐르|스며|번져)|젖|축축|얼룩", user_text)
+        )
+        if ceiling_leak:
+            fact_guidance = (
+                f"고객이 '{self.session.symptom}'(위치: {self.session.device_category}) 누수 문제를 겪고 있음. "
+                "불편함에 공감한 뒤, 언제부터 물이 샜는지와 위층에서 내려오는 것 같은지 등 어디서 새는 것 같은지, "
+                "지금도 물이 떨어지는지를 부담 없이 물어볼 것. 충격이나 동파 이야기는 꺼내지 말 것."
+            )
+            fallback = (
+                f"{self.session.device_category}에서 물이 새고 있으시군요, 많이 불편하시겠습니다. "
+                "혹시 언제부터 물이 샜는지, 위층에서 내려오는 것 같은지 말씀해 주시겠어요?"
+            )
+        elif water_related:
             fact_guidance = (
                 f"고객이 '{self.session.symptom}'(시설물: {self.session.device_category}) 문제를 겪고 있음. "
                 "불편함에 공감한 뒤, 전화상으로 고장 경위를 자연스럽게 물어볼 것: "
@@ -310,14 +347,15 @@ class DialogueOrchestrator:
                 "혹시 언제부터 이런 증상이 있으셨는지, 사용 중 외부 충격이나 파손이 있었는지 편하게 말씀해 주시겠어요?"
             )
 
-        reply = self._generate_llm_reply(fact_guidance, user_text)
-        if not reply:
-            reply = fallback
-        self._record_history("Assistant", reply)
-        return reply
+        return self._generate_llm_reply(fact_guidance, user_text) or fallback
 
     def _handle_probe_cause(self, user_text: str, nlu_result: Dict[str, Any]) -> str:
         """3단계: 고장 경위 답변 청취 ➔ LLM 세부 원인 파악(필요 시 추가 질문) ➔ 4단계 RAG 비용 판정"""
+        # "화장실이 아니라 안방이에요"처럼 시설물을 정정하면 경위로 받지 않고 시설물부터 다시 잡는다
+        corrected = self._extract_correction(user_text, strict=True)
+        if corrected is not None:
+            return self._handle_correction(corrected)
+
         self.session.cause_detail = (
             f"{self.session.cause_detail} / {user_text}" if self.session.cause_detail else user_text
         )
@@ -353,6 +391,11 @@ class DialogueOrchestrator:
             elif probe.get("clean_cause"):
                 clean_cause = probe["clean_cause"]
 
+        return self._decide_and_advise(user_text, clean_cause)
+
+    def _decide_and_advise(self, user_text: str, clean_cause: str, lead: str = "") -> str:
+        """4단계: 기준표 규칙으로 비용 부담을 판정하고 안내한다.
+        lead: 안내 앞에 붙일 말 (예: 시설물을 정정했을 때의 사과)"""
         # [도구 API 호출] 수선유지 기준 비용 판정 (규칙 코드: 항목·경위·입주일 → 부담 주체)
         if self.session.facility_item_id:
             policy_result = decide_cost(
@@ -371,15 +414,21 @@ class DialogueOrchestrator:
                 "defect_type": "ETC",
             }
 
+        explanation = policy_result["explanation"]
+        # 기준표 이름('천정·벽체 도배지')보다 거주자가 말한 위치('거실 천정·벽체')로 안내해야 제대로 알아들었다고 느낀다
+        item_obj = next((x for x in rag.load_items() if x.id == self.session.facility_item_id), None)
+        spoken = speak_name(item_obj) if item_obj else None
+        if spoken and self.session.device_category and self.ROOM_WORD.match(self.session.device_category):
+            explanation = explanation.replace(spoken, self.session.device_category, 1)
+
         self.session.liability_verdict = policy_result["verdict"]
         self.session.liability_party = policy_result["liability_party"]
         self.session.liability_reason = policy_result["basis_text"]
-        self.session.liability_explanation = policy_result["explanation"]
+        self.session.liability_explanation = explanation
         self.session.resident_cost_possible = policy_result["resident_cost_possible"]
         self.session.defect_type = policy_result.get("defect_type", "ETC")
 
         self.state = DialogueState.ADVISE_COST
-        explanation = policy_result["explanation"]
 
         if self.session.liability_verdict == "TENANT_PAY":
             # 거주자 부담이 명확한 사안은 무분별한 방문 점검 접수 대신 고객이 납득하고 직접 처리하도록 안내한다
@@ -428,14 +477,85 @@ class DialogueOrchestrator:
             )
             fallback = f"{explanation}\n기사님 방문 점검 접수를 진행해 드릴까요?"
 
+        if lead:
+            fact_guidance = (f"고객이 시설물을 정정함('{user_text}'). 먼저 잘못 이해한 점을 짧게 사과하고, "
+                             f"정정된 {self.session.device_category} 기준으로 안내할 것. ") + fact_guidance
+            fallback = lead + fallback
         reply = self._generate_llm_reply(fact_guidance, user_text)
         if not reply:
             reply = fallback
         self._record_history("Assistant", reply)
         return reply
 
+    # ── 시설물 정정 ("화장실이 아니라 안방 천정 누수야") ─────────────────
+    CORRECTION_SPLIT = re.compile(
+        r"(?P<before>[가-힣\s]{0,20}?)\s*(?:이|가|은|는)?\s*(?:아니라|아니고|아니야|아니에요|아닌데|말고)\s*[,.!~]?\s*(?P<after>.*)"
+    )
+    GENERIC_CORRECTION = re.compile(
+        r"잘못\s?(알아|들|이해|아셨|말)|그게\s?아니|그거\s?아니|그런\s?게\s?아니|틀렸|다른\s?(곳|데|거)(?:예요|에요|야|요)?"
+    )
+    JOSA = re.compile(r"(이|가|은|는|을|를|에|에서|쪽|의)$")
+
+    def _extract_correction(self, user_text: str, strict: bool = False) -> Optional[str]:
+        """시설물·위치를 정정하는 말이면 정정된 내용(뒤쪽 말, 없으면 "")을 돌려준다. 정정이 아니면 None.
+
+        strict=True(경위 단계): "파손은 아니고 그냥 오래돼서요"처럼 원인을 부정하는 말과 헷갈리지 않도록,
+        부정한 말이 지금 잡힌 시설물·위치이거나 뒤쪽에 다른 위치(방 이름)가 나올 때만 정정으로 본다.
+        """
+        m = self.CORRECTION_SPLIT.search(user_text)
+        if m:
+            before_words = m.group("before").split()
+            negated = self.JOSA.sub("", before_words[-1]) if before_words else ""
+            after = m.group("after").strip()
+            context = f"{self.session.facility_name or ''} {self.session.device_category or ''}"
+            names_current = len(negated) >= 2 and (negated in context or negated.replace("천장", "천정") in context)
+            names_place = bool(self.ROOM_WORD.search(after) or re.search(r"화장실|욕실", after))
+            if names_current or names_place:
+                return after
+            if strict:
+                return None
+            # 접수 여부를 묻는 단계: '아니라/말고' 뒤에 다른 시설물을 말하면 정정
+            if after and search_facility(after):
+                return after
+        if not strict and self.GENERIC_CORRECTION.search(user_text):
+            return ""
+        return None
+
+    def _handle_correction(self, corrected: str) -> str:
+        """정정된 시설물로 다시 판정한다. 무엇이 문제인지 알 수 없으면 다시 묻는다 (접수를 취소하지 않는다)."""
+        s = self.session
+        s.probe_count = 0
+        s.advise_retry = 0
+        s.visit_offered = True
+        s.liability_verdict = s.liability_party = s.liability_reason = s.liability_explanation = None
+
+        if corrected and self._select_facility(corrected):
+            s.symptom = corrected
+            if s.cause_detail:
+                # 경위는 이미 들었으므로 정정된 시설물로 바로 다시 판정
+                return self._decide_and_advise(corrected, s.cause_detail, lead="제가 잘못 이해했네요, 죄송합니다. ")
+            self.state = DialogueState.PROBE_CAUSE
+            reply = "제가 잘못 이해했네요, 죄송합니다. " + self._ask_cause_question(corrected)
+            self._record_history("Assistant", reply)
+            return reply
+
+        # 정정 내용만으로 시설물을 특정하지 못하면 어디가 문제인지 다시 묻는다
+        s.facility_item_id = s.facility_name = None
+        s.facility_candidates = []
+        s.facility_retry = 0
+        self.state = DialogueState.ASK_FACILITY
+        reply = ("제가 잘못 이해했네요, 죄송합니다. 어느 곳의 어떤 시설물에 문제가 있으신지 다시 한번 말씀해 주시겠어요? "
+                 "예를 들어 '안방 천장에서 물이 새요'처럼 말씀해 주시면 됩니다.")
+        self._record_history("Assistant", reply)
+        return reply
+
     def _handle_advise_cost(self, user_text: str, nlu_result: Dict[str, Any]) -> str:
         """4단계: 방문 접수 희망 여부 확인 및 최종 티켓 발행"""
+        # 안내한 시설물이 틀렸다고 하면 ("화장실이 아니라 안방 천정 누수야") 접수 취소가 아니라 시설물을 다시 잡는다
+        corrected = self._extract_correction(user_text)
+        if corrected is not None:
+            return self._handle_correction(corrected)
+
         # 규칙으로 분명하면 규칙대로, 애매해서 LLM을 불렀으면 LLM 판단을 쓴다
         kind = self._question_kind(user_text)
         intent = self._rule_intent(user_text) if kind is None else "unknown"

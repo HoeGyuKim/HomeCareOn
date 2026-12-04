@@ -54,16 +54,24 @@ MOCK_HOUSEHOLDS = {
 
 
 def lookup_household(building: str, unit: str) -> Optional[Dict[str, Any]]:
-    """[C 파트] 세대 DB 조회. 등록되지 않은 세대는 시연용 기본값을 돌려준다."""
+    """[C 파트] 세대 DB 조회. 등록되지 않은 세대는 시연용 기본값을 돌려준다.
+
+    미등록 세대의 계약자 성함은 비워 둔다(resident_name=None). 대화 엔진은 거주자가 말한 성함을 그대로 쓰고,
+    접수에 '세대 DB 미등록·본인 확인 필요'를 남겨 직원이 확인한다. (예전에는 '홍길동'으로 채워서
+    다른 이름을 말한 거주자를 홍길동으로 부르거나 불일치로 막는 문제가 있었다)
+    """
     data = MOCK_HOUSEHOLDS.get((building, unit))
     if data is None:
         data = {
-            "resident_name": "홍길동",
+            "resident_name": None,
             "phone": "010-0000-0000",
             "apartment_name": "한빛센트럴",
             "move_in_date": "2020-01-01",
             "devices": {},
+            "registered": False,
         }
+    else:
+        data = {**data, "registered": True}
     return {**data, "building": building, "unit": unit}
 
 
@@ -127,7 +135,8 @@ def _complaint_payload(s: Dict[str, Any]) -> Dict[str, Any]:
         "channel": "PHONE_AI",
         "callTranscript": transcript,
         "aiSummary": (
-            f"[비용판정: {s.get('liability_party')}] {s.get('facility_name')} — "
+            ("[세대 DB 미등록·본인 확인 필요] " if s.get("household_registered") is False else "")
+            + f"[비용판정: {s.get('liability_party')}] {s.get('facility_name')} — "
             f"{s.get('liability_explanation') or ''} 근거: {s.get('liability_reason') or ''}"
         ),
     }
