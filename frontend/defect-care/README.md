@@ -21,12 +21,27 @@ npm run dev      # 개발 서버 → http://localhost:3000
 | `/complaints` | 민원 목록: 검색, 자치구·상태·유형·긴급도 필터 |
 | `/complaints/[id]` | 민원 상세: 진행 단계, 자동 재배정, 수동 배정, 상태 변경, 처리 이력 |
 | `/complaints/new` | 민원 직접 등록 (사진 첨부 가능) |
-| `/call-simulator` | AI 통화 접수 테스트: 가상 통화 → 분석 → 접수 |
+| `/call-simulator` | 왼쪽 메뉴 **AI 전화 접수**: 'AI 상담원 통화' 탭(음성·글 대화로 접수), '녹취록 분석' 탭(통화 녹취록 → 분석 → 접수) |
 | `/contractors` | 업체 관리: 등록, 수정, 삭제, 계약 여부와 업무 가능 여부 전환 |
+| `/s/[token]` | 거주자 화면: 문자로 받은 링크에서 직원이 보낸 방문 일정 중 하나를 고르거나 '가능한 날짜가 없어요' 응답 |
 
 ## AI 전화 접수 (`/call-simulator` → AI 상담원 통화)
 
-AI 상담원이 민원인과 대화하며 접수합니다. 마이크(Chrome·Edge 음성인식)로 말하거나 직접 입력할 수 있고, 상담원 답변은 음성으로 읽어 줍니다.
+AI 상담원이 민원인과 대화하며 접수합니다. 마이크로 말하거나 직접 입력할 수 있고, 상담원 답변은 음성으로 읽어 줍니다. 음성 인식(`/api/stt`)과 음성 합성(`/api/tts`)은 이 웹이 대화 엔진 서버로 넘겨 처리합니다(faster-whisper, edge-tts).
+
+### 기본: HomeCareOn 대화 엔진
+
+`POST /api/agent`는 기본적으로 저장소 루트의 Python 대화 엔진(`backend/server.py`, `DIALOGUE_API_URL` 기본 `http://127.0.0.1:8100`)에 대화를 넘깁니다.
+
+1. 동·호수와 계약자 성함으로 본인 확인 → 고장 난 시설물 → 고장 경위를 차례로 묻습니다.
+2. 수선유지 RAG가 「시설물 수선비 비용부담 기준(2026)」에서 항목을 찾고, 경위와 입주일로 규칙 코드가 비용 부담 주체를 판정해 안내합니다.
+3. 거주자가 방문 접수에 동의하면 대화 엔진이 이 웹의 `POST /api/complaints`로 민원을 등록하고 업체가 자동 배정됩니다.
+
+자세한 흐름과 설정은 저장소 루트 `README.md`를 참고하세요.
+
+### 대화 엔진을 쓸 수 없을 때: 내장 상담원
+
+대화 엔진 서버에 연결하지 못하거나 `.env.local`에 `AGENT_ENGINE=builtin`을 넣으면 이 웹에 내장된 상담원이 동작합니다.
 
 1. 하자 내용과 원인을 듣고, 「시설물 수선비 비용부담 기준(2026)」과 「주택관리규정 시행내규」로 비용 부담 주체를 판정합니다.
    - **접수 가능**: SH공사 부담 / 관리비(공용부분) / 현장 확인 후 결정
@@ -57,6 +72,13 @@ AI 상담원이 민원인과 대화하며 접수합니다. 마이크(Chrome·Edg
 
 처리 상태는 접수 → 업체 배정 → 작업 예정 → 작업 중 → 처리 완료 순으로 진행합니다.
 
+## 방문 일정 조율 (`src/lib/services/schedule-service.ts`)
+
+1. 직원이 민원 상세의 **방문 일정 조율**에서 배정 업체와 조율한 가능 일정(날짜 + 오전/오후/종일, 최대 5개)을 입력해 보냅니다.
+2. 거주자에게 일정 선택 링크(`/s/{토큰}`)가 문자로 갑니다(모의 발송, 서버 로그에만 기록). 링크 주소는 `PUBLIC_BASE_URL`로 바꿀 수 있습니다.
+3. 거주자가 일정을 고르면 '작업 예정'으로 바뀌고 거주자·업체에 확정 문자가 갑니다.
+4. 맞는 날이 없다고 응답하면 민원 상세에 '재조율 필요'가 표시되고, 직원이 새 일정을 보냅니다.
+
 ## 외부 서비스 연결
 
 `.env.example`을 `.env.local`로 복사한 뒤 값을 채우고 서버를 재시작합니다.
@@ -70,16 +92,23 @@ AI 상담원이 민원인과 대화하며 접수합니다. 마이크(Chrome·Edg
 
 ```
 src/
-├─ app/                     화면(page.tsx)과 API(api/*/route.ts)
-├─ components/              AppShell(사이드바), ComplaintList, ComplaintForm, ui
+├─ app/
+│  ├─ (admin)/              관리자 화면 (대시보드, 민원, 업체, AI 전화 접수)
+│  ├─ (resident)/s/[token]/ 거주자 방문 일정 선택 화면
+│  └─ api/*/route.ts        API (agent, complaints, schedule, stt, tts 등)
+├─ components/              AppShell(사이드바), AgentCall(통화 화면), ComplaintList, ComplaintForm, ScheduleOfferCard, ui
 └─ lib/
    ├─ types.ts, constants.ts    도메인 타입과 라벨
    ├─ mock-data.ts              테스트용 단지, 업체, 민원, 예시 통화
+   ├─ agent/                    상담원 엔진 (dialogue-engine.ts: Python 대화 엔진 연결 / claude-agent.ts / scripted-agent.ts)
+   ├─ policy/                   내장 상담원용 판정 규칙과 기준 원문
    ├─ repositories/             저장소 계층 (memory.ts / supabase.ts, 환경변수로 자동 선택)
    └─ services/
       ├─ complaint-service.ts   접수 → 배정 → 전달 → 상태 관리
       ├─ assignment.ts          자동 배정 규칙
+      ├─ schedule-service.ts    방문 일정 제안·선택·재조율
       ├─ call-analyzer/         rule-based.ts / claude.ts
+      ├─ sms.ts                 거주자 문자 (모의 발송)
       └─ notification.ts        업체 전달 (모의 발송)
 supabase/schema.sql         DB 스키마
 ```
