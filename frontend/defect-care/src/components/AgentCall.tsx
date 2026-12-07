@@ -50,6 +50,12 @@ function engineLabel(v: CallView): string {
   return "테스트용 상담원";
 }
 
+/** SH 동 번호 규칙: 3자리 동의 첫 자리가 단지 (102동 → '1단지 2동') */
+function danjiLabel(building: string): string {
+  const n = Number(building);
+  return n >= 100 && n <= 999 ? `${Math.floor(n / 100)}단지 ${n % 100}동` : "";
+}
+
 const SESSION_KEY = "agent-session-id";
 function loadSessionId(): string | null {
   try {
@@ -428,7 +434,7 @@ export default function AgentCall() {
     ? [
         ["이름", f.complainantName],
         ["연락처", f.phone],
-        ["단지", f.apartmentName],
+        ["단지", [f.apartmentName, danjiLabel(f.building)].filter(Boolean).join(" · ")],
         ["동·호수", f.building && f.unit ? `${f.building}동 ${f.unit}호` : f.building ? `${f.building}동` : ""],
         ["하자 유형", f.defectType ? DEFECT_LABEL[f.defectType] : ""],
         ["긴급도", f.urgency ? URGENCY_LABEL[f.urgency] : ""],

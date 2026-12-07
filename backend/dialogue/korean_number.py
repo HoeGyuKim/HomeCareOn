@@ -74,10 +74,32 @@ def full_dong_number(dong: int, danji: Optional[int] = None) -> int:
     return (danji or 1) * 100 + dong
 
 
+def danji_of(building: Optional[str]) -> Optional[Tuple[int, int]]:
+    """'102동' → (1, 2): 1단지 2동. 3자리 동 번호가 아니면 None."""
+    m = re.search(r"\d+", building or "")
+    n = int(m.group(0)) if m else 0
+    return (n // 100, n % 100) if 100 <= n <= 999 else None
+
+
+def is_short_dong(text: str) -> bool:
+    """'1동', '24동'처럼 단지 없이 짧게 말한 동인지. 이때는 몇 단지인지 몰라 정확한 동을 다시 확인해야 한다."""
+    if re.search(r"단지", text):
+        return False
+    m = re.search(r"(\d+)\s*동", text)
+    if m:
+        return int(m.group(1)) < 100
+    k = re.search(r"([영공일이삼사오육칠팔구십백천]+)\s*동", text)
+    if k:
+        n = parse_korean_number(k.group(1))
+        return n is not None and n < 100
+    return False
+
+
 def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     사용자 발화에서 동과 호수를 추출합니다.
     반환값: ("103동", "1204호") 형태의 튜플. 동은 단지 규칙(full_dong_number)을 적용한 3자리 번호.
+    단지 없이 짧게 말한 동은 1단지로 추정하므로, 대화 엔진이 is_short_dong()으로 확인 질문을 한다.
     """
     danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', text)
     danji = _number(danji_match.group(1)) if danji_match else None
@@ -133,6 +155,18 @@ def extract_error_code(text: str) -> Optional[str]:
         if val is not None:
             return f"{val:02d}"
 
+    return None
+
+
+def extract_phone(text: str) -> Optional[str]:
+    """'공일공 일이삼사 오육칠팔', '010-1234-5678', '010 1234 5678' → '010-1234-5678'. 못 찾으면 None.
+    전화번호는 숫자를 한 자리씩 읽으므로 '일/이/삼…'을 낱자리 숫자로 바꾼 뒤 010으로 시작하는 10~11자리를 찾는다."""
+    for run in re.findall(r"[0-9영공일이삼사오육칠팔구\s\-.]{10,}", text):
+        digits = "".join(str(DIGIT_MAP[ch]) if ch in DIGIT_MAP else ch for ch in run if ch.isdigit() or ch in DIGIT_MAP)
+        m = re.search(r"01[016789]\d{7,8}", digits)
+        if m:
+            d = m.group(0)
+            return f"{d[:3]}-{d[3:-4]}-{d[-4:]}"
     return None
 
 
