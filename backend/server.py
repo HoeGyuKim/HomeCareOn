@@ -39,6 +39,7 @@ AWAITING = {
     DialogueState.ASK_FACILITY: "issue",
     DialogueState.PROBE_CAUSE: "cause",
     DialogueState.ADVISE_COST: "confirm",
+    DialogueState.COLLECT_CONTACT: "phone",
     DialogueState.TICKET_ISSUED: "done",
     DialogueState.CLOSED: "done",
 }
@@ -49,6 +50,8 @@ def _view(session_id: str, orc: DialogueOrchestrator, reply: str) -> Dict[str, A
     awaiting = AWAITING[orc.state]
     if orc.state == DialogueState.IDENTIFY_RESIDENT and s.building and s.unit and not s.resident_name:
         awaiting = "name"
+    if orc.state == DialogueState.COLLECT_CONTACT and s.phone:
+        awaiting = "apartment"
     return {
         "session_id": session_id,
         # Gemini가 실패 후 쉬는 중이면 실제로는 규칙 모드로 답하므로 화면에도 그렇게 표시

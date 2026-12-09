@@ -61,25 +61,63 @@ def parse_korean_number(text: str) -> Optional[int]:
     return total if has_digit else None
 
 
+def _number(token: str) -> Optional[int]:
+    return int(token) if token.isdigit() else parse_korean_number(token)
+
+
+def full_dong_number(dong: int, danji: Optional[int] = None) -> int:
+    """SH 동 번호 규칙: 3자리 동 번호의 첫 자리는 단지, 나머지는 동 (102동 = 1단지 2동, 512동 = 5단지 12동).
+    거주자가 단지 없이 '2동', '24동'처럼 짧게 말하면 1단지로 보고 102동, 124동으로 바꾼다.
+    '5단지 12동'처럼 단지를 말하면 512동."""
+    if dong >= 100:
+        return dong
+    return (danji or 1) * 100 + dong
+
+
+def danji_of(building: Optional[str]) -> Optional[Tuple[int, int]]:
+    """'102동' → (1, 2): 1단지 2동. 3자리 동 번호가 아니면 None."""
+    m = re.search(r"\d+", building or "")
+    n = int(m.group(0)) if m else 0
+    return (n // 100, n % 100) if 100 <= n <= 999 else None
+
+
+def is_short_dong(text: str) -> bool:
+    """'1동', '24동'처럼 단지 없이 짧게 말한 동인지. 이때는 몇 단지인지 몰라 정확한 동을 다시 확인해야 한다."""
+    if re.search(r"단지", text):
+        return False
+    m = re.search(r"(\d+)\s*동", text)
+    if m:
+        return int(m.group(1)) < 100
+    k = re.search(r"([영공일이삼사오육칠팔구십백천]+)\s*동", text)
+    if k:
+        n = parse_korean_number(k.group(1))
+        return n is not None and n < 100
+    return False
+
+
 def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     사용자 발화에서 동과 호수를 추출합니다.
-    반환값: ("103동", "1204호") 형태의 튜플
+    반환값: ("103동", "1204호") 형태의 튜플. 동은 단지 규칙(full_dong_number)을 적용한 3자리 번호.
+    단지 없이 짧게 말한 동은 1단지로 추정하므로, 대화 엔진이 is_short_dong()으로 확인 질문을 한다.
     """
+    danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', text)
+    danji = _number(danji_match.group(1)) if danji_match else None
+
     # 1. 아라비아 숫자 형태 먼저 탐색 (예: 103동 1204호)
     dong_match = re.search(r'(\d+)\s*동', text)
     ho_match = re.search(r'(\d+)\s*호', text)
 
-    dong = f"{dong_match.group(1)}동" if dong_match else None
+    dong_num = int(dong_match.group(1)) if dong_match else None
     ho = f"{ho_match.group(1)}호" if ho_match else None
 
     # 2. 한글 수사 형태 탐색 (예: 백삼 동, 천이백사 호 / 일공삼 동)
-    if not dong:
+    if dong_num is None:
         k_dong_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*동', text)
         if k_dong_match:
-            val = parse_korean_number(k_dong_match.group(1))
-            if val is not None:
-                dong = f"{val}동"
+            dong_num = parse_korean_number(k_dong_match.group(1))
+
+    dong = f"{full_dong_number(dong_num, danji)}동" if dong_num else None
 
     if not ho:
         k_ho_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*호', text)
@@ -117,6 +155,18 @@ def extract_error_code(text: str) -> Optional[str]:
         if val is not None:
             return f"{val:02d}"
 
+    return None
+
+
+def extract_phone(text: str) -> Optional[str]:
+    """'공일공 일이삼사 오육칠팔', '010-1234-5678', '010 1234 5678' → '010-1234-5678'. 못 찾으면 None.
+    전화번호는 숫자를 한 자리씩 읽으므로 '일/이/삼…'을 낱자리 숫자로 바꾼 뒤 010으로 시작하는 10~11자리를 찾는다."""
+    for run in re.findall(r"[0-9영공일이삼사오육칠팔구\s\-.]{10,}", text):
+        digits = "".join(str(DIGIT_MAP[ch]) if ch in DIGIT_MAP else ch for ch in run if ch.isdigit() or ch in DIGIT_MAP)
+        m = re.search(r"01[016789]\d{7,8}", digits)
+        if m:
+            d = m.group(0)
+            return f"{d[:3]}-{d[3:-4]}-{d[-4:]}"
     return None
 
 

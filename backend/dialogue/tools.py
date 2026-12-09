@@ -54,17 +54,58 @@ MOCK_HOUSEHOLDS = {
 
 
 def lookup_household(building: str, unit: str) -> Optional[Dict[str, Any]]:
-    """[C 파트] 세대 DB 조회. 등록되지 않은 세대는 시연용 기본값을 돌려준다."""
+    """[C 파트] 세대 DB 조회. 등록되지 않은 세대는 시연용 기본값을 돌려준다.
+
+    미등록 세대의 계약자 성함은 비워 둔다(resident_name=None). 대화 엔진은 거주자가 말한 성함을 그대로 쓰고,
+    접수에 '세대 DB 미등록·본인 확인 필요'를 남겨 직원이 확인한다. (예전에는 '홍길동'으로 채워서
+    다른 이름을 말한 거주자를 홍길동으로 부르거나 불일치로 막는 문제가 있었다)
+    """
     data = MOCK_HOUSEHOLDS.get((building, unit))
     if data is None:
+        # 연락처·단지는 모르므로 비워 두고, 접수에 동의하면 거주자에게 물어 채운다 (가짜 값으로 접수하지 않음)
         data = {
-            "resident_name": "홍길동",
-            "phone": "010-0000-0000",
-            "apartment_name": "한빛센트럴",
+            "resident_name": None,
+            "phone": None,
+            "apartment_name": None,
             "move_in_date": "2020-01-01",
             "devices": {},
+            "registered": False,
         }
+    else:
+        data = {**data, "registered": True}
     return {**data, "building": building, "unit": unit}
+
+
+# ── 등록 단지 ──────────────────────────────────
+# 관리자 웹의 등록 단지(GET /api/meta)를 쓰고, 웹이 꺼져 있으면 아래 목록(src/lib/mock-data.ts APARTMENTS 사본)을 쓴다.
+FALLBACK_APARTMENTS = [
+    "한빛센트럴", "푸른숲마을", "새솔타운", "하늘채움", "행복드림", "누리파크", "솔빛마을", "강변리버뷰", "여의파크",
+    "서리풀하임", "노들마을", "아차뜰", "디지털힐스", "망우숲", "이촌하늘", "도봉숲채", "고덕그린", "가산하이츠",
+    "인왕마루", "정릉솔뫼",
+]
+_apartments: Optional[List[str]] = None
+
+
+def apartment_names() -> List[str]:
+    global _apartments
+    if _apartments is None:
+        names: List[str] = []
+        if WEB_URL:
+            try:
+                with urllib.request.urlopen(f"{WEB_URL.rstrip('/')}/api/meta", timeout=3) as res:
+                    names = [a["name"] for a in json.loads(res.read().decode("utf-8")).get("apartments", [])]
+            except Exception:
+                names = []
+        if not names:
+            return FALLBACK_APARTMENTS  # 웹이 켜지면 다음 호출 때 다시 시도
+        _apartments = names
+    return _apartments
+
+
+def find_apartment(text: str) -> Optional[str]:
+    """거주자 말에서 등록 단지명을 찾는다. '한빛 센트럴 아파트요' → '한빛센트럴'"""
+    t = re.sub(r"\s+", "", text or "")
+    return next((n for n in apartment_names() if n.replace(" ", "") in t), None)
 
 
 # ── 수선유지 RAG ───────────────────────────────
@@ -98,11 +139,26 @@ def inspection_note(item_id: Optional[str], move_in_date: Optional[str] = None) 
 
 # ── 접수 등록 ──────────────────────────────────
 
-URGENT = re.compile(r"가스|누전|불꽃|타는\s?냄새|연기|물이?\s?(쏟|넘쳐|많이)|갇혔|갇힘")
+EMERGENCY = re.compile(r"가스\s?(냄새|새)|누전|감전|스파크|불꽃|타는\s?냄새|연기|물이?\s?(쏟|넘쳐|콸콸|많이)|갇혔|갇힘|집\s?전체.{0,6}(정전|전기)")
+URGENT = re.compile(r"가스|누전|불꽃|타는\s?냄새|연기|물이?\s?(쏟|넘쳐|많이)|갇혔|갇힘|누수|새요|새는|샌다|물이?\s?(떨어|흘러|흐르)|정전|난방|온수|안\s?잠겨")
+
+
+def urgency_of(text: str) -> str:
+    """접수 양식 긴급도: 안전 위험·큰 누수 → EMERGENCY, 누수·난방·보안 → HIGH, 나머지 NORMAL"""
+    if EMERGENCY.search(text or ""):
+        return "EMERGENCY"
+    return "HIGH" if URGENT.search(text or "") else "NORMAL"
 
 
 def _digits(s: Optional[str]) -> str:
     return re.sub(r"\D", "", s or "")
+
+
+def _danji_label(building: Optional[str]) -> Optional[str]:
+    """'102동' → '[1단지 2동]' (동 번호 첫 자리 = 단지)"""
+    from .korean_number import danji_of
+    d = danji_of(building)
+    return f"[{d[0]}단지 {d[1]}동]" if d else None
 
 
 def _complaint_payload(s: Dict[str, Any]) -> Dict[str, Any]:
@@ -118,8 +174,9 @@ def _complaint_payload(s: Dict[str, Any]) -> Dict[str, Any]:
         "building": _digits(s.get("building")),
         "unit": _digits(s.get("unit")),
         "defectType": s.get("defect_type") or "ETC",
-        "urgency": "HIGH" if URGENT.search(text_all) else "NORMAL",
+        "urgency": s.get("urgency") or urgency_of(text_all),
         "description": " / ".join(filter(None, [
+            _danji_label(s.get("building")),
             f"[{s.get('facility_name')}]" if s.get("facility_name") else None,
             s.get("symptom"),
             f"경위: {s['cause_detail']}" if s.get("cause_detail") else None,
@@ -127,7 +184,8 @@ def _complaint_payload(s: Dict[str, Any]) -> Dict[str, Any]:
         "channel": "PHONE_AI",
         "callTranscript": transcript,
         "aiSummary": (
-            f"[비용판정: {s.get('liability_party')}] {s.get('facility_name')} — "
+            ("[세대 DB 미등록·본인 확인 필요] " if s.get("household_registered") is False else "")
+            + f"[비용판정: {s.get('liability_party')}] {s.get('facility_name')} — "
             f"{s.get('liability_explanation') or ''} 근거: {s.get('liability_reason') or ''}"
         ),
     }

@@ -30,6 +30,7 @@ export interface DialogueView {
     facility_item_id: string | null;
     facility_name: string | null;
     defect_type: DefectType | null;
+    urgency: Urgency | null;
     liability_verdict: PolicyVerdict | null;
     liability_party: string | null;
     liability_reason: string | null;
@@ -62,6 +63,12 @@ export const sendDialogue = (id: string, text: string) => call(`/api/dialogue/se
 
 const digits = (s: string | null) => (s ?? "").replace(/\D/g, "");
 
+/** '102동' → '[1단지 2동]' (대화 엔진 tools._danji_label 과 같은 규칙: 동 번호 첫 자리 = 단지) */
+function danjiTag(building: string | null): string {
+  const n = Number(digits(building));
+  return n >= 100 && n <= 999 ? `[${Math.floor(n / 100)}단지 ${n % 100}동]` : "";
+}
+
 /** Python 통화 상태를 웹 화면의 통화 세션(양식·판정·접수 결과)에 반영 */
 export function applyDialogueView(s: CallSession, v: DialogueView) {
   const p = v.session;
@@ -69,14 +76,15 @@ export function applyDialogueView(s: CallSession, v: DialogueView) {
   s.dialogueAwaiting = v.awaiting;
   s.dialogueLlm = v.engine;
   s.form = {
-    complainantName: p.is_resident_verified ? (p.resident_name ?? "") : "",
-    phone: p.is_resident_verified ? (p.phone ?? "") : "",
+    // 세대 DB 미등록 세대도 거주자가 말한 성함·연락처를 양식에 채운다 (접수 요약에 '본인 확인 필요'가 남음)
+    complainantName: p.resident_name ?? "",
+    phone: p.phone ?? "",
     apartmentName: p.apartment_name ?? "",
     building: digits(p.building),
     unit: digits(p.unit),
     defectType: (p.defect_type ?? "") as DefectType | "",
-    urgency: "" as Urgency | "",
-    description: [p.facility_name && `[${p.facility_name}]`, p.symptom, p.cause_detail && `경위: ${p.cause_detail}`]
+    urgency: (p.urgency ?? "") as Urgency | "",
+    description: [danjiTag(p.building), p.facility_name && `[${p.facility_name}]`, p.symptom, p.cause_detail && `경위: ${p.cause_detail}`]
       .filter(Boolean)
       .join(" / "),
   };
