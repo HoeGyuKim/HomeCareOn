@@ -5,7 +5,7 @@ import Link from "next/link";
 import { DEFECT_LABEL } from "@/lib/constants";
 import type { Complaint, Contractor } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
-import { StatusBadge, UrgencyBadge } from "./ui";
+import { StatusBadge, UrgencyBadge, UrgencyCriteriaHint } from "./ui";
 
 interface Props {
   items: Complaint[];
@@ -31,7 +31,11 @@ export default function ComplaintList({ items, contractors, emptyText = "조건�
               <th className="px-4 py-2.5 font-medium">민원인</th>
               <th className="px-4 py-2.5 font-medium">단지 / 동·호</th>
               <th className="px-4 py-2.5 font-medium">하자 유형</th>
-              <th className="px-4 py-2.5 font-medium">긴급도</th>
+              <th className="px-4 py-2.5 font-medium">
+                <span className="inline-flex items-center gap-1">
+                  긴급도 <UrgencyCriteriaHint align="right" />
+                </span>
+              </th>
               <th className="px-4 py-2.5 font-medium">배정 업체</th>
               <th className="px-4 py-2.5 font-medium">상태</th>
             </tr>

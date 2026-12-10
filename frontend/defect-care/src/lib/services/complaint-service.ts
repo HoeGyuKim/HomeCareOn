@@ -176,6 +176,67 @@ export async function changeStatus(id: string, status: ComplaintStatus, note?: s
   });
 }
 
+export interface ComplaintInfoPatch {
+  complainantName?: string;
+  phone?: string;
+  apartmentName?: string;
+  region?: string;
+  building?: string;
+  unit?: string;
+}
+
+/** 관리자 민원 기본정보(성함·연락처·단지·지역·동·호수) 수정 */
+export async function updateComplaintInfo(id: string, raw: ComplaintInfoPatch) {
+  const { complaints } = getRepositories();
+  const c = await complaints.get(id);
+  if (!c) throw new ServiceError("민원을 찾을 수 없습니다.", 404);
+
+  const complainantName = raw.complainantName !== undefined ? normalizeName(raw.complainantName) : c.complainantName;
+  const phone = raw.phone !== undefined ? formatPhone(raw.phone) : c.phone;
+  const building = raw.building !== undefined ? normalizeDongHo(raw.building) : c.building;
+  const unit = raw.unit !== undefined ? normalizeDongHo(raw.unit) : c.unit;
+  const rawApt = raw.apartmentName !== undefined ? raw.apartmentName.trim() : c.apartmentName;
+
+  if (!complainantName) throw new ServiceError("민원인 이름을 입력해 주세요.");
+  const nameErr = nameProblem(complainantName);
+  if (nameErr) throw new ServiceError(nameErr);
+  if (!isValidPhone(phone)) throw new ServiceError("전화번호 형식이 올바르지 않습니다. (예: 010-1234-5678)");
+  if (!rawApt) throw new ServiceError("단지명을 입력해 주세요.");
+  if (!building || !unit) throw new ServiceError("동과 호수를 입력해 주세요.");
+
+  const matchedApt = findApartment(rawApt);
+  const apartmentName = matchedApt?.name ?? rawApt;
+  const region =
+    raw.apartmentName !== undefined && raw.apartmentName.trim() !== c.apartmentName && matchedApt?.region
+      ? raw.region?.trim() || matchedApt.region
+      : raw.region !== undefined
+        ? raw.region.trim()
+        : c.region || matchedApt?.region || "";
+
+  const changes: string[] = [];
+  if (complainantName !== c.complainantName) changes.push(`성함(${complainantName})`);
+  if (phone !== c.phone) changes.push(`연락처(${phone})`);
+  if (apartmentName !== c.apartmentName) changes.push(`단지(${apartmentName})`);
+  if (region !== c.region) changes.push(`지역(${region || "미확인"})`);
+  if (building !== c.building || unit !== c.unit) changes.push(`동·호수(${building}동 ${unit}호)`);
+  if (changes.length === 0) return c;
+
+  const ts = now();
+  return complaints.update(id, {
+    complainantName,
+    phone,
+    apartmentName,
+    region,
+    building,
+    unit,
+    updatedAt: ts,
+    history: [
+      ...c.history,
+      { at: ts, status: c.status, note: `접수 정보 수정: ${changes.join(", ")}`, actor: "ADMIN" },
+    ],
+  });
+}
+
 export async function getComplaintDetail(id: string) {
   const { complaints, contractors } = getRepositories();
   const c = await complaints.get(id);

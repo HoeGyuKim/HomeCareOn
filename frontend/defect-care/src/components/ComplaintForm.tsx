@@ -3,6 +3,7 @@
 import { ImagePlus, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/client-api";
+import { UrgencyCriteriaHint } from "./ui";
 import { DEFECT_TYPES, URGENCIES } from "@/lib/constants";
 import { formatPhone, isValidPhone, NAME_MAX, nameProblem, normalizeDongHo, normalizeName } from "@/lib/normalize";
 import type { Apartment, AssignmentResult, Complaint, ComplaintInput } from "@/lib/types";
@@ -164,7 +165,9 @@ export default function ComplaintForm({ initial = EMPTY_FORM, extra, submitLabel
           </select>
         </div>
         <div>
-          <label className="label">긴급도 *</label>
+          <label className="label flex items-center gap-1">
+            긴급도 * <UrgencyCriteriaHint />
+          </label>
           <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1">
             {URGENCIES.map((u) => (
               <button

@@ -196,9 +196,12 @@ class DialogueOrchestrator:
                 apt_in_text = m_apt.group(1)
         name_text = user_text
         if apt_in_text:
-            # 단지명이 이름("한빛" 등)으로 오인식되지 않도록 단지명 토큰 제거 후 이름 추출
-            apt_pat = r"\s*".join(re.escape(ch) for ch in apt_in_text.replace(" ", ""))
-            name_text = re.sub(apt_pat, " ", name_text)
+            # 단지명이 이름("한빛" 등)으로 오인식되지 않도록 단지명 토큰(괄호 제외 표기 포함) 제거 후 이름 추출
+            for cand_apt in {apt_in_text, re.sub(r"\([^)]*\)", "", apt_in_text)}:
+                cand_apt = cand_apt.strip()
+                if cand_apt:
+                    apt_pat = r"\s*".join(re.escape(ch) for ch in cand_apt.replace(" ", ""))
+                    name_text = re.sub(apt_pat, " ", name_text)
         # LLM이 없거나 못 뽑으면 규칙으로 이름 추출 ("103동 1204호 홍길동입니다" → 홍길동)
         name = nlu_result.get("resident_name") or extract_name(name_text)
         if name and ((apt_in_text and name in apt_in_text) or name in ("안녕", "여보세요", "사람")):

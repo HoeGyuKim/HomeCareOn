@@ -33,7 +33,7 @@ import {
 import { api } from "@/lib/client-api";
 import { DEFECT_LABEL, URGENCY_LABEL } from "@/lib/constants";
 import { cn } from "@/lib/utils";
-import { ErrorBox, SectionTitle } from "./ui";
+import { ErrorBox, SectionTitle, UrgencyCriteriaHint } from "./ui";
 
 const VERDICT_STYLE: Record<PolicyVerdict, string> = {
   SH_REPAIR: "border-emerald-200 bg-emerald-50 text-emerald-900",
@@ -856,7 +856,10 @@ export default function AgentCall() {
                   ) : (
                     <Circle className="mt-0.5 size-4 shrink-0 text-slate-300" />
                   )}
-                  <dt className="w-16 shrink-0 text-xs text-slate-500">{label}</dt>
+                  <dt className="flex w-16 shrink-0 items-center gap-1 text-xs text-slate-500">
+                    {label}
+                    {label === "긴급도" && <UrgencyCriteriaHint align="right" />}
+                  </dt>
                   <dd className={cn("min-w-0 flex-1 break-words", value ? "text-slate-900" : "text-slate-400")}>{value || "—"}</dd>
                 </div>
               ))}

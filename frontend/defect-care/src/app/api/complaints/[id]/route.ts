@@ -6,6 +6,7 @@ import {
   changeStatus,
   getComplaintDetail,
   ServiceError,
+  updateComplaintInfo,
 } from "@/lib/services/complaint-service";
 import type { ComplaintStatus } from "@/lib/types";
 
@@ -23,7 +24,8 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/complaints/
 type PatchBody =
   | { action: "status"; status: ComplaintStatus; note?: string }
   | { action: "assign"; contractorId: string }
-  | { action: "auto-assign" };
+  | { action: "auto-assign" }
+  | { action: "edit-info"; complainantName?: string; phone?: string; apartmentName?: string; region?: string; building?: string; unit?: string };
 
 export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/complaints/[id]">) {
   try {
@@ -38,6 +40,9 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/compla
         break;
       case "auto-assign":
         await autoAssign(id);
+        break;
+      case "edit-info":
+        await updateComplaintInfo(id, body);
         break;
       default:
         throw new ServiceError("지원하지 않는 작업입니다.");

@@ -664,3 +664,30 @@ def test_greeting_and_danji_not_treated_as_name():
     orc.handle_utterance("권승민이야")
     assert orc.state == DialogueState.ASK_FACILITY
     assert orc.session.resident_name == "권승민"
+
+
+def test_real_sh_apartments_recognized():
+    orc, _ = talk("하계5단지 101동 1103호 권승민입니다")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert orc.session.apartment_name == "하계5단지"
+    orc2, _ = talk("성산 아파트 101동 1103호 권승민입니다")
+    assert orc2.state == DialogueState.ASK_FACILITY
+    assert orc2.session.apartment_name == "성산"
+
+
+def test_sh_apartments_without_parens_and_fuzzy_match():
+    import re
+    orc, _ = talk("난 발산지구2단지 101동 102호 사는 권승민이야")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert orc.session.apartment_name == "발산지구2단지(임대)"
+    assert orc.session.resident_name == "권승민"
+
+    orc2, _ = talk("한밑센트럴 101동 102호 권승민입니다")
+    assert orc2.state == DialogueState.ASK_FACILITY
+    assert orc2.session.apartment_name == "한빛센트럴"
+
+    # DB 내 모든 단지(괄호 생략 발화 포함)가 인식되는지 전수 확인
+    for apt in tools.FALLBACK_APARTMENTS:
+        spoken = re.sub(r"\([^)]*\)", "", apt).strip()
+        matched = tools.find_apartment(f"난 {spoken} 101동 102호 사는 권승민이야")
+        assert matched is not None, f"{apt} ({spoken}) 인식 실패"

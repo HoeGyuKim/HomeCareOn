@@ -69,3 +69,30 @@ export const URGENCY_RANK: Record<Urgency, number> = {
   NORMAL: 2,
   LOW: 3,
 };
+
+export const URGENCY_CRITERIA: { value: Urgency; label: string; badgeClass: string; criteria: string }[] = [
+  {
+    value: "EMERGENCY",
+    label: "긴급",
+    badgeClass: "bg-red-600 text-white",
+    criteria: "가스 냄새·누출, 누전·감전·스파크·타는 냄새·연기, 큰 누수(쏟아짐·넘침), 갇힘, 세대 전체 정전",
+  },
+  {
+    value: "HIGH",
+    label: "높음",
+    badgeClass: "bg-orange-100 text-orange-800",
+    criteria: "일반 누수(물 떨어짐·흐름), 난방·온수 불량, 부분 정전, 문·창문 잠금 불량",
+  },
+  {
+    value: "NORMAL",
+    label: "보통",
+    badgeClass: "bg-slate-100 text-slate-700",
+    criteria: "전등·문짝·타일·도배 등 즉시 위험하지 않은 일반 시설물 수선",
+  },
+  {
+    value: "LOW",
+    label: "낮음",
+    badgeClass: "bg-white text-slate-600 ring-1 ring-slate-200",
+    criteria: "단순 점검·미관 개선 등 시급성이 낮은 건 (관리자 수동 지정)",
+  },
+];

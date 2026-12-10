@@ -3,10 +3,11 @@
 // 메모리 저장소 초기화 시 1회 사용됩니다.
 // ─────────────────────────────────────────────
 import { DISTRICT_NAMES } from "./seoul";
+import { SH_APARTMENTS } from "./sh-apartments";
 import { selectContractor } from "./services/assignment";
 import type { Apartment, Complaint, ComplaintStatus, Contractor, DefectType, Urgency } from "./types";
 
-export const APARTMENTS: Apartment[] = [
+const DEMO_APARTMENTS: Apartment[] = [
   ["한빛센트럴", "강남구", "테헤란로 100"],
   ["푸른숲마을", "송파구", "올림픽로 200"],
   ["새솔타운", "마포구", "월드컵로 50"],
@@ -29,15 +30,24 @@ export const APARTMENTS: Apartment[] = [
   ["정릉솔뫼", "성북구", "정릉로 110"],
 ].map(([name, region, road], i) => ({ id: `apt-${i + 1}`, name, region, address: `서울 ${region} ${road}` }));
 
+export const APARTMENTS: Apartment[] = [...DEMO_APARTMENTS, ...SH_APARTMENTS];
+
 /** 서울 25개 자치구 (업체 담당 지역 선택지) */
 export const REGIONS = DISTRICT_NAMES;
 
 export function findApartment(name: string): Apartment | undefined {
   const n = name.replace(/\s/g, "");
-  if (!n) return undefined;
-  return APARTMENTS.find((a) => {
+  const nBase = n.replace(/\([^)]*\)/g, "");
+  if (nBase.length < 2) return undefined;
+  const exact = APARTMENTS.find((a) => {
     const an = a.name.replace(/\s/g, "");
-    return n.includes(an) || an.includes(n);
+    const anBase = an.replace(/\([^)]*\)/g, "");
+    return an === n || anBase === nBase;
+  });
+  if (exact) return exact;
+  return APARTMENTS.find((a) => {
+    const anBase = a.name.replace(/\s/g, "").replace(/\([^)]*\)/g, "");
+    return nBase.includes(anBase) || (anBase.length >= 3 && anBase.includes(nBase));
   });
 }
 
@@ -149,7 +159,7 @@ export function seedComplaints(contractors: Contractor[] = seedContractors()): C
   const rows: Omit<Complaint, "receiptNo">[] = [];
   let n = 0;
 
-  for (const apt of APARTMENTS) {
+  for (const apt of DEMO_APARTMENTS) {
     const mix = DISTRICT_MIX[apt.region];
     if (!mix) continue;
     mix.forEach((count, mi) => {

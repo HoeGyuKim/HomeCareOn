@@ -83,6 +83,18 @@ FALLBACK_APARTMENTS = [
     "서리풀하임", "노들마을", "아차뜰", "디지털힐스", "망우숲", "이촌하늘", "도봉숲채", "고덕그린", "가산하이츠",
     "인왕마루", "정릉솔뫼",
 ]
+try:
+    from pathlib import Path
+    _sh_path = Path(__file__).resolve().parents[2] / "knowledge" / "sh_apartments.json"
+    if _sh_path.exists():
+        _seen = set(FALLBACK_APARTMENTS)
+        for _item in json.loads(_sh_path.read_text(encoding="utf-8")):
+            _n = (_item.get("name") or "").strip()
+            if _n and _n not in _seen:
+                _seen.add(_n)
+                FALLBACK_APARTMENTS.append(_n)
+except Exception:
+    pass
 _apartments: Optional[List[str]] = None
 
 
@@ -102,10 +114,63 @@ def apartment_names() -> List[str]:
     return _apartments
 
 
+def _jamo_seq(s: str) -> List[int]:
+    out: List[int] = []
+    for ch in s:
+        if "가" <= ch <= "힣":
+            code = ord(ch) - 0xAC00
+            cho, jung, jong = code // 588, (code % 588) // 28, code % 28
+            jung = {19: 20, 1: 5, 3: 7}.get(jung, jung)
+            out.extend([cho, jung, jong])
+        else:
+            out.append(ord(ch))
+    return out
+
+
 def find_apartment(text: str) -> Optional[str]:
-    """거주자 말에서 등록 단지명을 찾는다. '한빛 센트럴 아파트요' → '한빛센트럴'"""
+    """거주자 말에서 등록 단지명을 찾는다.
+    - '발산지구2단지'처럼 '(임대)' 등 괄호 부가표기를 빼고 말해도 '발산지구2단지(임대)'로 매칭
+    - '한밑센트럴'처럼 STT 음운 오인식도 자모 유사도(>= 0.85)로 '한빛센트럴'로 보정
+    """
     t = re.sub(r"\s+", "", text or "")
-    return next((n for n in apartment_names() if n.replace(" ", "") in t), None)
+    if not t:
+        return None
+
+    candidates: List[tuple[str, str]] = []
+    for n in apartment_names():
+        full = re.sub(r"\s+", "", n)
+        base = re.sub(r"\([^)]*\)", "", full)
+        if full:
+            candidates.append((full, n))
+        if base and base != full:
+            candidates.append((base, n))
+    candidates.sort(key=lambda x: len(x[0]), reverse=True)
+
+    for key, canonical in candidates:
+        if len(key) <= 2:
+            if re.search(rf"(?<![가-힣]){re.escape(key)}(?:\s*(?:아파트|단지|\d)|에|에서|이|야|요|입니다|이에요|예요|$)", text or ""):
+                return canonical
+        elif key in t:
+            return canonical
+
+    # STT 음운 오인식 보정: 4글자 이상 단지명과 자모 유사도 >= 0.85 매칭
+    tokens = re.findall(r"[가-힣0-9A-Za-z]{4,}", text or "")
+    best_name: Optional[str] = None
+    best_score = 0.0
+    for tok in tokens:
+        jt = _jamo_seq(tok)
+        for key, canonical in candidates:
+            if len(key) < 4 or abs(len(tok) - len(key)) > 1:
+                continue
+            jk = _jamo_seq(key)
+            if abs(len(jt) - len(jk)) > 3:
+                continue
+            matches = sum(1 for a, b in zip(jt, jk) if a == b)
+            score = matches / max(len(jt), len(jk))
+            if score >= 0.85 and score > best_score:
+                best_score = score
+                best_name = canonical
+    return best_name
 
 
 # ── 수선유지 RAG ───────────────────────────────

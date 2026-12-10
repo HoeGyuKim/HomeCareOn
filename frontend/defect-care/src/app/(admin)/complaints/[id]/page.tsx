@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, ArrowLeft, Bot, Check, CheckCircle2, Loader2, Mail, Phone, RefreshCw, User, Wand2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Bot, Check, CheckCircle2, Loader2, Mail, Pencil, Phone, RefreshCw, User, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -8,7 +8,8 @@ import ScheduleOfferCard from "@/components/ScheduleOfferCard";
 import { ErrorBox, SectionTitle, Spinner, StatusBadge, UrgencyBadge } from "@/components/ui";
 import { api } from "@/lib/client-api";
 import { DEFECT_LABEL, STATUS_FLOW, STATUS_LABEL, STATUSES } from "@/lib/constants";
-import type { AssignmentResult, Complaint, ComplaintStatus, Contractor } from "@/lib/types";
+import { DISTRICT_NAMES } from "@/lib/seoul";
+import type { Apartment, AssignmentResult, Complaint, ComplaintStatus, Contractor } from "@/lib/types";
 import { cn, formatDateTime } from "@/lib/utils";
 
 interface Detail {
@@ -73,12 +74,45 @@ function DetailView() {
   const [nextStatus, setNextStatus] = useState<ComplaintStatus | "">("");
   const [note, setNote] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
+  const [editingInfo, setEditingInfo] = useState(false);
+  const [apartments, setApartments] = useState<Apartment[]>([]);
+  const [infoForm, setInfoForm] = useState({
+    complainantName: "",
+    phone: "",
+    apartmentName: "",
+    region: "",
+    building: "",
+    unit: "",
+  });
 
   const load = useCallback(() => {
     api<Detail>(`/api/complaints/${id}`).then(setD).catch((e: Error) => setError(e.message));
   }, [id]);
 
   useEffect(load, [load]);
+  useEffect(() => {
+    api<{ apartments: Apartment[] }>("/api/meta").then((m) => setApartments(m.apartments)).catch(() => {});
+  }, []);
+
+  const startEditInfo = () => {
+    if (!d) return;
+    const { complaint: cur } = d;
+    setInfoForm({
+      complainantName: cur.complainantName,
+      phone: cur.phone,
+      apartmentName: cur.apartmentName,
+      region: cur.region,
+      building: cur.building,
+      unit: cur.unit,
+    });
+    setEditingInfo(true);
+  };
+
+  const saveEditInfo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await patch("edit-info", { action: "edit-info", ...infoForm });
+    setEditingInfo(false);
+  };
 
   const patch = async (key: string, body: object) => {
     setBusy(key);
@@ -141,8 +175,117 @@ function DetailView() {
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
           <section className="card">
-            <SectionTitle title="민원 정보" />
-            <dl className="grid gap-4 p-5 sm:grid-cols-2">
+            <SectionTitle
+              title="민원 정보"
+              action={
+                !editingInfo ? (
+                  <button
+                    type="button"
+                    onClick={startEditInfo}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Pencil className="size-3" /> 정보 수정
+                  </button>
+                ) : null
+              }
+            />
+            {editingInfo ? (
+              <form onSubmit={saveEditInfo} className="space-y-4 p-5">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="label">민원인 성함</label>
+                    <input
+                      className="input"
+                      value={infoForm.complainantName}
+                      onChange={(e) => setInfoForm((p) => ({ ...p, complainantName: e.target.value }))}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="label">전화번호</label>
+                    <input
+                      className="input"
+                      value={infoForm.phone}
+                      onChange={(e) => setInfoForm((p) => ({ ...p, phone: e.target.value }))}
+                      placeholder="010-1234-5678"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="label">단지명</label>
+                    <input
+                      className="input"
+                      list="edit-apartments-list"
+                      value={infoForm.apartmentName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const matched = apartments.find((a) => a.name === val);
+                        setInfoForm((p) => ({
+                          ...p,
+                          apartmentName: val,
+                          region: matched ? matched.region : p.region,
+                        }));
+                      }}
+                      required
+                    />
+                    <datalist id="edit-apartments-list">
+                      {apartments.map((a) => (
+                        <option key={a.id} value={a.name}>
+                          {a.region}
+                        </option>
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="label">지역(자치구)</label>
+                    <select
+                      className="input"
+                      value={infoForm.region}
+                      onChange={(e) => setInfoForm((p) => ({ ...p, region: e.target.value }))}
+                    >
+                      <option value="">지역 선택</option>
+                      {[...DISTRICT_NAMES, "의정부시"].map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="label">동</label>
+                    <input
+                      className="input"
+                      value={infoForm.building}
+                      onChange={(e) => setInfoForm((p) => ({ ...p, building: e.target.value }))}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="label">호수</label>
+                    <input
+                      className="input"
+                      value={infoForm.unit}
+                      onChange={(e) => setInfoForm((p) => ({ ...p, unit: e.target.value }))}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingInfo(false)}
+                    className="btn-secondary"
+                    disabled={busy === "edit-info"}
+                  >
+                    취소
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={busy === "edit-info"}>
+                    {busy === "edit-info" ? "저장 중…" : "저장"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <dl className="grid gap-4 p-5 sm:grid-cols-2">
               <Field label="민원인">{c.complainantName}</Field>
               <Field label="전화번호"><a href={`tel:${c.phone}`} className="text-blue-700 tabular-nums">{c.phone}</a></Field>
               <Field label="아파트 / 지역">{c.apartmentName} <span className="text-slate-500">({c.region || "지역 미확인"})</span></Field>
@@ -167,6 +310,7 @@ function DetailView() {
                 )}
               </Field>
             </dl>
+            )}
           </section>
 
           {(c.aiSummary || c.callTranscript) && (
