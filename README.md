@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | 권승민 | 정보공학전공 | name1@example.com |
 | 김회규 | 정보공학전공 | ykkim0019@hanyang.ac.kr |
-| 조준혁 | 정보공학전공 | name3@example.com |
+| 조준혁 | 정보공학전공 | whwnsgur5@hanyang.ac.kr |
 
 ### 라이선스
 
