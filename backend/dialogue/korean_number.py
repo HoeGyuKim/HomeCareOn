@@ -101,26 +101,34 @@ def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
     반환값: ("103동", "1204호") 형태의 튜플. 동은 단지 규칙(full_dong_number)을 적용한 3자리 번호.
     단지 없이 짧게 말한 동은 1단지로 추정하므로, 대화 엔진이 is_short_dong()으로 확인 질문을 한다.
     """
-    danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', text)
+    # 0. STT 흔한 동·호수 오인식 보정 ('100일동' -> '101동', '1500이로' -> '1501호')
+    norm = re.sub(
+        r"(\d+)0\s*([일이삼사오육칠팔구])\s*동",
+        lambda m: f"{m.group(1)}{DIGIT_MAP[m.group(2)]}동",
+        text,
+    )
+    norm = re.sub(r"(\d+)0\s*이\s*로", lambda m: f"{m.group(1)}1호", norm)
+
+    danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', norm)
     danji = _number(danji_match.group(1)) if danji_match else None
 
     # 1. 아라비아 숫자 형태 먼저 탐색 (예: 103동 1204호)
-    dong_match = re.search(r'(\d+)\s*동', text)
-    ho_match = re.search(r'(\d+)\s*호', text)
+    dong_match = re.search(r'(\d+)\s*동', norm)
+    ho_match = re.search(r'(\d+)\s*호', norm)
 
     dong_num = int(dong_match.group(1)) if dong_match else None
     ho = f"{ho_match.group(1)}호" if ho_match else None
 
     # 2. 한글 수사 형태 탐색 (예: 백삼 동, 천이백사 호 / 일공삼 동)
     if dong_num is None:
-        k_dong_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*동', text)
+        k_dong_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*동', norm)
         if k_dong_match:
             dong_num = parse_korean_number(k_dong_match.group(1))
 
     dong = f"{full_dong_number(dong_num, danji)}동" if dong_num else None
 
     if not ho:
-        k_ho_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*호', text)
+        k_ho_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*호', norm)
         if k_ho_match:
             val = parse_korean_number(k_ho_match.group(1))
             if val is not None:
@@ -180,12 +188,14 @@ NAME_PATTERNS = [
     re.compile(r"(?:저|제|내)\s+([가-힣]+)\s*(?:인데요|입니다|이에요|예요|이요)"),
 ]
 NAME_STOPWORDS = {
-    "안녕하세요", "계약자", "계약자는", "계약자분", "성함", "성함은", "이름", "이름은", "이름이",
+    "안녕", "안녕하세요", "안녕하십니까", "여보세요", "저기요", "잠시만", "잠시만요",
+    "계약자", "계약자는", "계약자분", "성함", "성함은", "이름", "이름은", "이름이",
     "저는", "제가", "저", "제", "나는", "내가", "나", "내", "난", "날", "너", "너는", "네가",
     "그", "그는", "그녀", "그녀는", "우리", "우리는", "저희", "저희는",
     "여기", "거기", "저기", "맞아요", "맞습니다", "맞지요", "맞죠", "네", "예", "응", "아니요", "아닙니다",
     "본인", "본인이에요", "본인입니다", "어머니", "아버지", "남편", "아내", "세입자", "입주자", "거주자", "주민",
-    "살고", "살고있어", "살고있어요", "살아요", "살고요", "있어", "있어요", "문짝", "경첩", "고마워", "나와",
+    "살고", "살고있어", "살고있어요", "살아요", "살고요", "살아", "사는데", "있어", "있어요",
+    "문짝", "경첩", "고마워", "나와", "사람", "한빛", "푸른", "푸른숲", "센트럴", "마을", "단지", "아파트",
 }
 NAME_SUFFIX = re.compile(
     r"(입니다|이에요|예요|이요|이고요|이고|고요|인데요|인데|이야|야|이라서|라서|이라고\s?합니다|라고\s?합니다|씨|님|은|는|이|가|요)$"
@@ -211,8 +221,37 @@ def extract_name(text: str) -> Optional[str]:
         if token in NAME_STOPWORDS or token.endswith(VERB_ENDINGS):
             continue
         name = NAME_SUFFIX.sub("", token)
+        if len(name) == 4 and name.endswith(("이", "야", "요")):
+            name = name[:-1]
         if (2 <= len(name) <= 4 and name[0] in SURNAMES and name not in NAME_STOPWORDS
                 and not re.fullmatch(r"[영공일이삼사오육칠팔구십백천만]+", name)):
             return name
     return None
+
+
+def similar_korean_name(spoken: str, db_name: str) -> bool:
+    """STT 음운 오인식('이영희' -> '이형이', '이영이')을 허용하는 한글 자모 유사도 비교."""
+    if not spoken or not db_name:
+        return False
+    if spoken in db_name or db_name in spoken:
+        return True
+    if len(spoken) != len(db_name) or spoken[0] != db_name[0]:
+        return False
+
+    def jamo(s: str) -> list[int]:
+        out = []
+        for ch in s:
+            if "가" <= ch <= "힣":
+                code = ord(ch) - 0xAC00
+                cho, jung, jong = code // 588, (code % 588) // 28, code % 28
+                # 한국어 발음 동화 보정: ㅢ→ㅣ(19→20), ㅐ→ㅔ(1→5), ㅒ→ㅖ(3→7)
+                jung = {19: 20, 1: 5, 3: 7}.get(jung, jung)
+                out.extend([cho, jung, jong])
+            else:
+                out.append(ord(ch))
+        return out
+
+    ja, jb = jamo(spoken), jamo(db_name)
+    matches = sum(1 for x, y in zip(ja, jb) if x == y)
+    return matches / len(ja) >= 0.75
 

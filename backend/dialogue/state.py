@@ -62,6 +62,7 @@ class SessionData(BaseModel):
     visit_offered: bool = Field(True, description="현재 턴에서 기사 방문 점검 접수를 제안했는지")
 
     contact_retry: int = Field(0, description="연락처·단지명을 다시 물어본 횟수")
+    phone_pending: Optional[str] = Field(None, description="확인 대기 중인 휴대폰 번호")
 
     # 4. 접수 (관리자 웹에 민원 등록. 방문 일정은 관리자가 업체와 조율해 거주자에게 문자로 보냄)
     ticket_id: Optional[str] = Field(None, description="접수번호 (관리자 웹 등록 시 웹의 접수번호, 실패 시 임시 번호)")

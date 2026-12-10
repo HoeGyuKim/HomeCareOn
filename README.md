@@ -44,7 +44,7 @@ HomeCareOn은 접수 단계에서 **동호수, 설비 모델, 증상·에러코�
 
 ### 대화 예시
 
-> **AI** 안녕하세요, SH 시설물 접수센터입니다. 거주하고 계신 동, 호수와 계약자분 성함을 말씀해 주세요.
+> **AI** 안녕하세요, SH 시설물 접수센터입니다. 살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 말씀해 주세요.
 > **거주자** 백삼 동 천이백사 호, 홍길동이요.
 > **AI** 홍길동 고객님, 확인되었습니다. 집안 어떤 시설물에 문제가 있으신가요?
 > **거주자** 보일러에서 온수가 안 나와요.
@@ -172,8 +172,8 @@ SH 직원 ─ 민원 상세 '방문 일정 조율'에서 배정 업체와 조율
 | 관리자 웹 | Next.js (React, TypeScript, Tailwind) |
 | DB | 테스트 모드는 메모리 저장, 운영은 Supabase(PostgreSQL) |
 | LLM | Gemini (대화 생성·정보 추출). 키가 없으면 규칙 모드 |
-| STT | faster-whisper (`small`, CPU int8) — 브라우저 녹음 파일을 대화 엔진 `/api/stt`로 보내 인식 |
-| TTS | edge-tts 한국어 신경망 보이스 (`ko-KR-HyunsuMultilingualNeural`) — 대화 엔진 `/api/tts`에서 스트리밍 |
+| STT | faster-whisper (`small`, CPU int8, VAD 필터) — 브라우저 녹음 파일을 대화 엔진 `/api/stt`로 보내 인식 |
+| TTS | edge-tts 한국어 신경망 보이스 (`ko-KR-InJoonNeural` / `ko-KR-SunHiNeural`) — 대화 엔진 `/api/tts`에서 실시간 스트리밍 및 자주 쓰는 멘트 사전 캐싱 |
 | 검색 | 한글 글자 n-gram BM25 + 구어 별칭. 임베딩 검색은 추후 |
 | 전화 연동 | 미정 (초기에는 웹 마이크로 대체) |
 | 문자 알림 | 목업 → 실제 발송은 추후 결정 |

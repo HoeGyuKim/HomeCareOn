@@ -132,28 +132,69 @@ def rag_decide(body: DecideRequest):
     return {**d.as_dict(), "defect_type": rag.defect_type_of(body.item_id)}
 
 
-@app.get("/api/tts")
-async def get_tts(text: str, voice: str = "ko-KR-HyunsuMultilingualNeural"):
-    """자연스러운 한국어 신경망(Neural) 음성 합성 실시간 스트리밍 (edge-tts)"""
+_tts_cache: Dict[tuple[str, str, str], bytes] = {}
+_TTS_CACHE_MAX = 128
+
+_TTS_DIGIT = str.maketrans("0123456789", "공일이삼사오육칠팔구")
+
+_PREWARM_PHRASES = [
+    "안녕하세요, SH 시설물 접수센터입니다. 살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 말씀해 주세요.",
+    "네, 천천히 확인해 보시고 결과 말씀해 주세요. 기다리고 있겠습니다.",
+    "네, 방문 점검 접수를 해드리도록 하겠습니다. 담당 직원이 업체와 방문 일정을 조율한 뒤, 등록된 휴대폰 번호로 가능한 날짜를 문자 보내드릴게요. 문자 속 링크에서 편하신 날짜를 골라 주시면 방문 일정이 확정됩니다. 이용해 주셔서 감사합니다.",
+    "네, 이해해 주셔서 감사합니다. 추후 다른 시설물 문의가 있으시면 언제든 연락해 주세요. 좋은 하루 되세요.",
+    "접수를 취소하였습니다. 추가 문의사항이 있으시면 언제든 연락해 주세요. 좋은 하루 되세요.",
+]
+
+
+def _format_phone_for_tts(text: str) -> str:
+    """010-2842-7339 -> '공일공 이팔사이 칠삼삼구' (숫자를 한 자리씩 읽도록 변환)."""
     import re
-    import edge_tts
-    from fastapi.responses import StreamingResponse
+    return re.sub(
+        r"(?<!\d)(01\d)[-\s]?(\d{3,4})[-\s]?(\d{4})(?!\d)",
+        lambda m: " ".join(g.translate(_TTS_DIGIT) for g in m.groups()),
+        text,
+    )
 
+
+def _normalize_text_for_tts(text: str) -> str:
+    """구어 낭독을 위한 마크다운·괄호·영문 약어(SH→에스에이치)·휴대폰 번호 정제."""
+    import re
     clean_text = text.strip()
-    if not clean_text:
-        raise HTTPException(400, "Empty text")
-
-    # 구어 낭독을 위한 마크다운 및 기술 코드 정제
+    clean_text = re.sub(r"\([^)]*\)", "", clean_text)
     clean_text = re.sub(r"\*\*([^*]+)\*\*", r"\1", clean_text)
     clean_text = re.sub(r"TKT-[A-Za-z0-9-]+", "접수 번호", clean_text)
     clean_text = re.sub(r"https?://\S+", "", clean_text)
+    clean_text = re.sub(r"(?<![A-Za-z])SH(?![A-Za-z])", "에스에이치", clean_text)
+    clean_text = _format_phone_for_tts(clean_text)
+    return re.sub(r"\s+", " ", clean_text).strip()
 
-    comm = edge_tts.Communicate(clean_text, voice)
+
+@app.get("/api/tts")
+async def get_tts(text: str, voice: str = "ko-KR-InJoonNeural", rate: str = "+10%"):
+    """자연스러운 한국어 신경망(Neural) 음성 합성 실시간 스트리밍 (edge-tts + 자주 쓰는 멘트 캐싱)"""
+    import edge_tts
+    from fastapi.responses import Response, StreamingResponse
+
+    clean_text = _normalize_text_for_tts(text)
+    if not clean_text:
+        raise HTTPException(400, "Empty text")
+
+    safe_voice = voice if voice in ("ko-KR-InJoonNeural", "ko-KR-SunHiNeural") else "ko-KR-InJoonNeural"
+    cache_key = (clean_text, safe_voice, rate)
+    cached = _tts_cache.get(cache_key)
+    if cached is not None:
+        return Response(content=cached, media_type="audio/mpeg")
 
     async def audio_stream():
-        async for chunk in comm.stream():
-            if chunk["type"] == "audio":
+        chunks = []
+        async for chunk in edge_tts.Communicate(clean_text, safe_voice, rate=rate).stream():
+            if chunk["type"] == "audio" and chunk["data"]:
+                chunks.append(chunk["data"])
                 yield chunk["data"]
+        if chunks:
+            if len(_tts_cache) >= _TTS_CACHE_MAX:
+                _tts_cache.pop(next(iter(_tts_cache)))
+            _tts_cache[cache_key] = b"".join(chunks)
 
     return StreamingResponse(audio_stream(), media_type="audio/mpeg")
 
@@ -187,20 +228,47 @@ def _preload_whisper():
             print(f"[STT] faster-whisper '{WHISPER_MODEL}' 모델 준비 완료")
         except Exception as e:  # 패키지 미설치 등: 음성 인식 요청 때 다시 시도
             print(f"[STT] 모델 미리 불러오기 실패: {e}")
+
+    def prewarm_tts():
+        import asyncio
+        import edge_tts
+
+        async def run():
+            for v in ("ko-KR-InJoonNeural", "ko-KR-SunHiNeural"):
+                for phrase in _PREWARM_PHRASES:
+                    clean_phrase = _normalize_text_for_tts(phrase)
+                    key = (clean_phrase, v, "+10%")
+                    if key in _tts_cache:
+                        continue
+                    try:
+                        buf = []
+                        async for chunk in edge_tts.Communicate(clean_phrase, v, rate="+10%").stream():
+                            if chunk["type"] == "audio" and chunk["data"]:
+                                buf.append(chunk["data"])
+                        if buf:
+                            _tts_cache[key] = b"".join(buf)
+                    except Exception:
+                        pass
+            print(f"[TTS] 자주 쓰는 멘트 {len(_tts_cache)}개 사전 캐싱 완료")
+
+        asyncio.run(run())
+
     threading.Thread(target=load, daemon=True).start()
+    threading.Thread(target=prewarm_tts, daemon=True).start()
 
 
 @app.post("/api/stt")
 async def post_stt(file: UploadFile = File(...)):
-    """자연스러운 한국어 음성 인식 (faster-whisper)
+    """자연스러운 한국어 음성 인식 (로컬 faster-whisper)
     - 브라우저 녹음 파일(webm/wav/mp3/m4a) 또는 실제 전화 녹음 파일을 전송받아 텍스트로 변환
     """
     import os
     import tempfile
 
-    suffix = os.path.splitext(file.filename or "")[1] or ".webm"
+    content = await file.read()
+    filename = file.filename or "voice.webm"
+    suffix = os.path.splitext(filename)[1] or ".webm"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        content = await file.read()
         tmp.write(content)
         tmp_path = tmp.name
 
@@ -211,6 +279,8 @@ async def post_stt(file: UploadFile = File(...)):
             language="ko",
             beam_size=1,
             condition_on_previous_text=False,
+            vad_filter=True,
+            vad_parameters=dict(min_silence_duration_ms=400),
             initial_prompt=WHISPER_PROMPT,
         )
         text = " ".join([segment.text for segment in segments]).strip()

@@ -16,7 +16,7 @@ from backend.rag import causes as C
 from backend.rag.liability import is_recent, speak_name
 from .state import DialogueState, SessionData
 from .korean_number import (extract_dong_ho, extract_error_code, extract_name, extract_phone, is_short_dong,
-                            danji_of, parse_korean_number)
+                            danji_of, parse_korean_number, similar_korean_name)
 from .tools import (lookup_household, search_facility, decide_cost, create_ticket, mask_phone, inspection_note,
                     find_apartment, urgency_of)
 from .llm_client import GeminiClient
@@ -30,9 +30,9 @@ class DialogueOrchestrator:
         self.llm = GeminiClient() if use_llm else None
 
     def start_call(self) -> str:
-        """통화 연결 시 첫 안내 멘트: 동·호수 및 계약자 성함 질문"""
+        """통화 연결 시 첫 안내 멘트: 단지·동·호수 및 계약자 성함 질문"""
         self.state = DialogueState.IDENTIFY_RESIDENT
-        welcome_msg = "안녕하세요, SH 시설물 접수센터입니다. 거주하고 계신 동, 호수와 계약자분 성함을 말씀해 주세요."
+        welcome_msg = "안녕하세요, SH 시설물 접수센터입니다. 살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 말씀해 주세요."
         self._record_history("Assistant", welcome_msg)
         return welcome_msg
 
@@ -75,12 +75,13 @@ class DialogueOrchestrator:
         return "말씀을 잘 이해하지 못했습니다. 다시 한번 말씀해 주시겠어요?"
 
     # 접수 의사 표현 (규칙). '아니요, 접수는 안 할게요'처럼 거절 표현이 있으면 '접수'가 있어도 거절
-    YES_KEYWORDS = ["접수", "해주세요", "해 주세요", "부탁", "진행", "해줘", "맞아", "신청", "좋아요", "그렇게 해"]
-    # "네/예/응"은 '모르겠네요'처럼 말끝에도 나오므로 단독으로 쓰였을 때만 동의로 본다
-    YES_SHORT = re.compile(r"(^|\s)(네|예|응|ㅇㅇ|넵|예예|네네)([\s,.!~]|$)")
+    YES_KEYWORDS = ["접수", "해주세요", "해 주세요", "부탁", "진행", "해줘", "도와줘", "도와 줘", "도와주세요", "도와 주세요", "맞아", "신청", "좋아요", "그렇게 해"]
+    # "네/예/응/어"는 '모르겠네요'처럼 말끝에도 나오므로 단독으로 쓰였을 때만 동의로 본다
+    YES_SHORT = re.compile(r"(^|\s)(네|예|응|어|ㅇㅇ|넵|예예|네네)([\s,.!~]|$)")
     NO_KEYWORDS = [
         "아니", "안해", "안 해", "괜찮", "취소", "제가 직접", "직접 할", "직접 고칠", "됐어요", "필요 없",
         "갈아볼게", "갈아 볼게", "사서 갈", "고쳐볼게", "제가 할게", "제가 청소", "제가 뚫",
+        "제가 처리", "직접 처리", "알아서 할", "제가 알아서",
     ]
 
     def _rule_intent(self, user_text: str) -> str:
@@ -185,8 +186,23 @@ class DialogueOrchestrator:
         """1단계: 동, 호수 및 거주자 성함 확인 (SH DB 대조)"""
         dong = nlu_result.get("dong")
         ho = nlu_result.get("ho")
+        apt_in_text = find_apartment(user_text)
+        if not apt_in_text:
+            m_apt = re.search(
+                r"([가-힣0-9]+(?:마을|센트럴|아파트|타운|파크|힐스|자이|래미안|푸르지오|캐슬|아이파크|휴먼시아|행복주택))",
+                re.sub(r"\s+", "", user_text),
+            )
+            if m_apt:
+                apt_in_text = m_apt.group(1)
+        name_text = user_text
+        if apt_in_text:
+            # 단지명이 이름("한빛" 등)으로 오인식되지 않도록 단지명 토큰 제거 후 이름 추출
+            apt_pat = r"\s*".join(re.escape(ch) for ch in apt_in_text.replace(" ", ""))
+            name_text = re.sub(apt_pat, " ", name_text)
         # LLM이 없거나 못 뽑으면 규칙으로 이름 추출 ("103동 1204호 홍길동입니다" → 홍길동)
-        name = nlu_result.get("resident_name") or extract_name(user_text)
+        name = nlu_result.get("resident_name") or extract_name(name_text)
+        if name and ((apt_in_text and name in apt_in_text) or name in ("안녕", "여보세요", "사람")):
+            name = None
 
         # 규칙 기반 수사 변환 우선 적용 (LLM이 '백일동'처럼 한글 그대로 돌려줘도 '101동'으로 정규화)
         rule_dong, rule_ho = extract_dong_ho(user_text)
@@ -235,6 +251,16 @@ class DialogueOrchestrator:
                 s.dong_check = "confirm"  # 호수를 고쳐 말하면 고친 동·호수로 다시 확인
         if name:
             self.session.resident_name = name
+        apt = apt_in_text
+        if not apt and danji_no:
+            apt = f"{danji_no}단지"
+        if not apt and s.building and s.unit and s.resident_name and not s.apartment_name and not checking and not dong and not ho and not name and intent == "unknown":
+            if re.search(r"[가-힣]{2,}", user_text) and len(user_text.strip()) <= 15:
+                cand = re.sub(r"(입니다|이에요|예요|이요|이야|야|요)$", "", user_text.strip()).strip()
+                if len(cand) >= 2:
+                    apt = cand
+        if apt:
+            self.session.apartment_name = apt
 
         if s.dong_check:
             reply = self._dong_check_question(intent)
@@ -250,7 +276,8 @@ class DialogueOrchestrator:
                 self.session.household_registered = household.get("registered", True)
                 self.session.db_resident_name = household.get("resident_name")
                 self.session.phone = household.get("phone")
-                self.session.apartment_name = household.get("apartment_name")
+                if not self.session.apartment_name or household.get("registered", True):
+                    self.session.apartment_name = household.get("apartment_name") or self.session.apartment_name
                 self.session.move_in_date = household.get("move_in_date")
 
         # 발화문 속에 등록된 계약자 성함이 직접 언급되었으면 최우선 일치 인정
@@ -258,21 +285,34 @@ class DialogueOrchestrator:
             self.session.resident_name = self.session.db_resident_name
             name = self.session.db_resident_name
 
-        # 성함이 아직 없는 경우 ➔ 성함 질문
+        # 성함이 아직 없는 경우 ➔ 성함(및 미확인 시 단지) 질문
         if not self.session.resident_name:
             if self.session.building and self.session.unit:
-                reply = f"{self.session.building} {self.session.unit} 확인되었습니다. 계약자분 성함이 어떻게 되시나요?"
+                if not self.session.apartment_name:
+                    reply = f"{self.session.building} {self.session.unit} 확인되었습니다. 살고 계신 단지 이름과 계약자분 성함을 말씀해 주세요."
+                else:
+                    reply = f"{self.session.building} {self.session.unit} 확인되었습니다. 계약자분 성함이 어떻게 되시나요?"
             else:
-                reply = "거주하시는 동과 호수, 그리고 계약자분 성함을 함께 말씀해 주세요."
+                reply = "살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 함께 말씀해 주세요."
             self._record_history("Assistant", reply)
             return reply
 
-        # 동, 호수, 성함이 모두 파악된 경우 ➔ DB 비교 검증
+        # 동, 호수, 성함이 모두 파악된 경우 ➔ DB 비교 검증 + 단지명 확인 후 불편사항 청취
         if self.session.building and self.session.unit and self.session.resident_name:
             db_name = self.session.db_resident_name
-            # 성함 일치 여부 확인. 세대 DB에 없는 세대(db_name 없음)는 말한 성함으로 진행하고 접수에 '본인 확인 필요'를 남긴다
-            if not db_name or self.session.resident_name in db_name or db_name in self.session.resident_name:
+            # 성함 일치 여부 확인 (STT 음운 오인식 '이영희'↔'이형이' 허용). 미등록 세대는 말한 성함으로 진행
+            if not db_name or similar_korean_name(self.session.resident_name, db_name) or any(
+                similar_korean_name(tok, db_name) for tok in re.findall(r"[가-힣]{2,4}", user_text)
+            ):
+                if db_name:
+                    self.session.resident_name = db_name
                 self.session.is_resident_verified = bool(db_name)
+
+                if not self.session.apartment_name:
+                    reply = "거주하시는 단지 이름을 말씀해 주세요. 예를 들어 한빛센트럴, 푸른숲마을처럼 말씀해 주세요."
+                    self._record_history("Assistant", reply)
+                    return reply
+
                 self.state = DialogueState.ASK_FACILITY
 
                 fact_guidance = (
@@ -292,7 +332,10 @@ class DialogueOrchestrator:
                 self._record_history("Assistant", reply)
                 return reply
 
-        reply = "거주하시는 동, 호수와 성함을 다시 말씀해 주세요."
+        if self.session.resident_name:
+            reply = f"{self.session.resident_name} 고객님, 살고 계신 단지와 동, 호수를 말씀해 주세요."
+        else:
+            reply = "살고 계신 단지와 동, 호수, 그리고 성함을 다시 말씀해 주세요."
         self._record_history("Assistant", reply)
         return reply
 
@@ -308,13 +351,36 @@ class DialogueOrchestrator:
             return f"확인 차 여쭤볼게요. {where} {s.unit}가 맞으신가요?"
         return f"확인 차 여쭤볼게요. {where}이 맞으신가요? 호수도 함께 말씀해 주세요."
 
+    PERSONAL_ITEM = re.compile(
+        r"(컴퓨터|피씨|PC|노트북|데스크탑|모니터|프린터|휴대폰|핸드폰|스마트폰|태블릿|아이패드|"
+        r"티비|TV|텔레비전|청소기|공기청[정전]기|전자레인지|밥솥|가습기|선풍기)",
+        re.IGNORECASE,
+    )
+    PERSONAL_OWNER = re.compile(r"(내\s*꺼|내꺼|제\s*꺼|제꺼|개인|직접\s*산|직접\s*구매|사비|제가\s*산|내가\s*산)")
+
+    def _reject_personal_item(self) -> str:
+        self.state = DialogueState.CLOSED
+        reply = (
+            "죄송하지만 개인적으로 구매하신 물품이나 가전제품은 SH 임대주택 시설물 수선 대상이 아니어서 "
+            "접수가 어렵습니다. 해당 제품 제조사 고객센터나 수리점을 이용해 주시길 부탁드립니다. 감사합니다."
+        )
+        self._record_history("Assistant", reply)
+        return reply
+
     def _handle_ask_facility(self, user_text: str, nlu_result: Dict[str, Any]) -> str:
         """2단계: 고장 시설물 및 증상 청취 ➔ (위치·범위가 모호하면 되물어 좁힘) ➔ 수선유지 RAG로 기준표 항목 검색 ➔ 3단계 고장 경위 질문"""
+        compact = re.sub(r"\s+", "", user_text)
+        if not re.search(r"빌트인|옵션|관리사무소|공용", compact) and (
+            self.PERSONAL_ITEM.search(compact)
+            or (self.PERSONAL_OWNER.search(compact) and re.search(r"냉장고|세탁기|건조기|가전", compact))
+        ):
+            return self._reject_personal_item()
+
         device = nlu_result.get("device")
         s = self.session
         # 범위를 좁혀 가며 들은 말("물이 새요" → "안방이요" → "천장이요")을 모두 합쳐서 판단한다
         s.facility_text = f"{s.facility_text} {user_text}".strip()
-        text = s.facility_text
+        text = rag.retriever._normalize_stt_query(s.facility_text)
 
         narrow = self._narrow_question(text)
         if narrow is not None:
@@ -550,12 +616,29 @@ class DialogueOrchestrator:
 
         return self._generate_llm_reply(fact_guidance, user_text) or fallback
 
+    WAIT_CHECK = re.compile(
+        r"(잠시만|잠깐만|기다려|확인\s*(?:해\s*볼|해볼|하고|좀\s*할|중)|가서\s*볼|알아볼게|찾아볼게)"
+    )
+
     def _handle_probe_cause(self, user_text: str, nlu_result: Dict[str, Any]) -> str:
         """3단계: 고장 경위 답변 청취 ➔ LLM 세부 원인 파악(필요 시 추가 질문) ➔ 4단계 RAG 비용 판정"""
+        if self.PERSONAL_OWNER.search(user_text) and self.PERSONAL_ITEM.search(
+            f"{self.session.symptom or ''} {user_text}"
+        ):
+            return self._reject_personal_item()
+
         # "화장실이 아니라 안방이에요"처럼 시설물을 정정하면 경위로 받지 않고 시설물부터 다시 잡는다
         corrected = self._extract_correction(user_text, strict=True)
         if corrected is not None:
             return self._handle_correction(corrected)
+
+        # "잠시만 확인해볼게", "잠깐만 기다려"처럼 확인하러 가는 중이면 단계를 넘기지 않고 기다린다
+        if self.WAIT_CHECK.search(user_text) and not re.search(
+            r"(봤는데|봤더니|확인했|안\s?돼|안\s?나|들어와|켜져|괜찮|정상)", user_text
+        ):
+            reply = "네, 천천히 확인해 보시고 결과 말씀해 주세요. 기다리고 있겠습니다."
+            self._record_history("Assistant", reply)
+            return reply
 
         self.session.cause_detail = (
             f"{self.session.cause_detail} / {user_text}" if self.session.cause_detail else user_text
@@ -582,14 +665,26 @@ class DialogueOrchestrator:
             self._record_history("Assistant", reply)
             return reply
 
+        # 1차 규칙 판정으로 구체적 원인(노후·파손·동파·막힘·오염 등)과 부담 주체가 이미 명확하면
+        # LLM 원인 분석 호출을 생략해 응답 속도를 높인다.
+        clean_cause = self.session.cause_detail
+        need_llm_probe = answered_check or not known
+        if not need_llm_probe and self.session.facility_item_id:
+            pre_check = decide_cost(
+                item_id=self.session.facility_item_id,
+                cause_detail=clean_cause,
+                symptom=self.session.symptom,
+                move_in_date=self.session.move_in_date,
+            )
+            need_llm_probe = pre_check["verdict"] == "SITE_CHECK"
+
         # LLM을 활용해 원인 파악이 충분한지 판단하고, 부족하면 한 번 더 묻는다.
         # 확인 질문에 이미 답했으면 더 캐묻지 않고 바로 비용 부담·방문 점검 절차를 안내한다.
-        clean_cause = self.session.cause_detail
         # LLM에는 상담원 질문도 함께 준다 ("응"만으로는 무엇에 대한 답인지 알 수 없음). 판정 규칙에는 거주자 말만 쓴다.
         last_q = next((h["text"] for h in reversed(s.history[:-1]) if h["speaker"] == "Assistant"), "")
         qa_history = f"{s.cause_detail} (직전 상담원 질문: {last_q} / 거주자 답: {user_text})" if answered_check else s.cause_detail
         analyze_fn = getattr(self.llm, "analyze_cause_and_probe", None) if (self.use_llm and self.llm) else None
-        if analyze_fn and self.session.facility_item_id:
+        if need_llm_probe and analyze_fn and self.session.facility_item_id:
             item = next((x for x in rag.load_items() if x.id == self.session.facility_item_id), None)
             criteria = (
                 f"임대인(SH) 부담: {item.landlord_raw or '없음'} / 임차인(거주자) 부담: {item.tenant_raw or '없음'}"
@@ -831,20 +926,44 @@ class DialogueOrchestrator:
         s = self.session
         phone = extract_phone(user_text)
         apt = find_apartment(user_text)
-        if not phone and not apt and self._rule_intent(user_text) == "negative" and not re.search(r"\d|[공일이삼사오육칠팔구]{3,}", user_text):
+        intent = self._rule_intent(user_text)
+
+        if s.phone_pending:
+            if phone:
+                s.phone_pending = phone
+                reply = f"말씀해 주신 번호가 {phone} 맞으신가요?"
+            elif intent == "affirmative":
+                s.phone = s.phone_pending
+                s.phone_pending = None
+                lead = f"{s.phone}로 확인했습니다. "
+                if not self._missing_contact():
+                    return self._issue_ticket(lead)
+                reply = lead + self._contact_question()
+            elif intent == "negative":
+                s.phone_pending = None
+                reply = "죄송합니다. 방문 일정 문자를 받으실 휴대폰 번호를 다시 한번 말씀해 주세요."
+            else:
+                reply = f"말씀해 주신 번호가 {s.phone_pending} 맞으신가요? 맞으시면 네, 다르면 번호를 다시 말씀해 주세요."
+            self._record_history("Assistant", reply)
+            return reply
+
+        if not phone and not apt and intent == "negative" and not re.search(r"\d|[공일이삼사오육칠팔구]{3,}", user_text):
             self.state = DialogueState.CLOSED
             reply = "접수를 취소하였습니다. 추가 문의사항이 있으시면 언제든 연락해 주세요. 좋은 하루 되세요."
             self._record_history("Assistant", reply)
             return reply
 
-        saved = []
-        if phone and not s.phone:
-            s.phone = phone
-            saved.append(f"휴대폰 번호 {phone}")
         if apt and not s.apartment_name:
             s.apartment_name = apt
-            saved.append(f"{apt} 단지")
-        lead = (", ".join(saved) + "로 저장했습니다. ") if saved else ""
+
+        if phone and not s.phone:
+            s.phone_pending = phone
+            reply = f"말씀해 주신 번호가 {phone} 맞으신가요?"
+            self._record_history("Assistant", reply)
+            return reply
+
+        lead = f"{apt} 단지로 확인했습니다. " if apt and s.apartment_name == apt else ""
+        saved = bool(lead)
 
         if not self._missing_contact():
             return self._issue_ticket(lead)

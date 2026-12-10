@@ -4,7 +4,8 @@ import { DIALOGUE_API_URL } from "@/lib/agent/dialogue-engine";
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const text = searchParams.get("text");
-  const voice = searchParams.get("voice") || "ko-KR-HyunsuMultilingualNeural";
+  const voice = searchParams.get("voice") || "ko-KR-InJoonNeural";
+  const rate = searchParams.get("rate") || "+10%";
 
   if (!text) {
     return new Response("Missing text parameter", { status: 400 });
@@ -12,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const res = await fetch(
-      `${DIALOGUE_API_URL}/api/tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`,
+      `${DIALOGUE_API_URL}/api/tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent(rate)}`,
       { cache: "no-store" }
     );
 

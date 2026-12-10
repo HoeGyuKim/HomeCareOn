@@ -22,8 +22,28 @@ COMMON_PENALTY = 0.6    # 공용 단서가 없는 발화에서 공용부분 항�
 # 발화에 이런 말이 있으면 공용부분을 말하는 것으로 본다
 COMMON_HINT = re.compile(
     r"복도|계단|엘리베이터|승강기|주차장|놀이터|경비실|관리사무소|공용|단지|옥상|외벽|"
-    r"현관\s?자동문|공동\s?현관|우편함|게시판|조경|나무|보안등|가로등|CCTV|씨씨티비|소화전"
+    r"현관\s?자동문|공동\s?[현형]관|우편[함한]|게시판|조경|나무|보안등|가로등|CCTV|씨씨티비|소화전"
 )
+
+_STT_TYPO_MAP = (
+    (re.compile(r"공동\s?형관"), "공동현관"),
+    (re.compile(r"우편한"), "우편함"),
+    (re.compile(r"미다\s?지문"), "미닫이문"),
+    (re.compile(r"문착"), "문짝"),
+    (re.compile(r"렌즈\s?후드"), "렌지후드"),
+    (re.compile(r"타이이"), "타일이"),
+    (re.compile(r"작은\s?빵"), "작은방"),
+    (re.compile(r"남방"), "난방"),
+    (re.compile(r"연풍"), "연통"),
+    (re.compile(r"배관해서"), "배관에서"),
+    (re.compile(r"물이\s?세요|물이세요"), "물이 새요"),
+)
+
+
+def _normalize_stt_query(query: str) -> str:
+    for pat, repl in _STT_TYPO_MAP:
+        query = pat.sub(repl, query)
+    return query
 
 # 검색에 도움이 안 되는 말 (n-gram을 흐림)
 NOISE = re.compile(
@@ -93,6 +113,7 @@ class Retriever:
         self.idf = {g: math.log(1 + (n - c + 0.5) / (c + 0.5)) for g, c in df.items()}
 
     def search(self, query: str, top_k: int = 5, zone: str | None = None) -> list[Candidate]:
+        query = _normalize_stt_query(query)
         q = Counter(ngrams(NOISE.sub(" ", query)))
         if not q:
             return []

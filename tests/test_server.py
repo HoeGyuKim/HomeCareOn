@@ -57,3 +57,11 @@ def test_stt_endpoint(client):
     assert "text" in data
     assert "온수" in data["text"]
 
+
+def test_normalize_text_for_tts():
+    out = server._normalize_text_for_tts("안녕하세요, SH 시설물 접수센터입니다. SH에서 부담하며 010-2842-7339로 연락드립니다.")
+    assert "SH" not in out
+    assert "에스에이치 시설물" in out
+    assert "에스에이치에서" in out
+    assert "공일공 이팔사이 칠삼삼구" in out
+

@@ -267,7 +267,7 @@ def test_negated_damage_not_classified_as_damage():
 def test_since_move_in_old_date_and_persisting_complaint_closes():
     orc = DialogueOrchestrator(use_llm=False)
     orc.start_call()
-    orc.handle_utterance("101동 1103호 홍길동입니다")
+    orc.handle_utterance("한빛센트럴 101동 1103호 홍길동입니다")
     orc.handle_utterance("화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어")
     reply = orc.handle_utterance("파손은 없어. 그냥 올때부터 때가 끼어있었어")
     assert "2020-01-01" in reply and "오래" in reply
@@ -284,7 +284,7 @@ def test_since_move_in_old_date_and_persisting_complaint_closes():
 def test_tenant_pay_acknowledged_closes_without_ticket():
     orc = DialogueOrchestrator(use_llm=False)
     orc.start_call()
-    orc.handle_utterance("101동 1103호 홍길동입니다")
+    orc.handle_utterance("한빛센트럴 101동 1103호 홍길동입니다")
     orc.handle_utterance("화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어")
     orc.handle_utterance("파손은 없어. 그냥 올때부터 때가 끼어있었어")
     close_reply = orc.handle_utterance("네 알겠어요 제가 청소할게요")
@@ -326,6 +326,34 @@ def test_doorlock_battery_already_replaced_and_urgent_consent(monkeypatch):
     assert orc.session.liability_verdict == "SH_REPAIR"
     orc.handle_utterance("네 빨리 기사님 접수 부탁드려요")
     assert orc.state == DialogueState.TICKET_ISSUED
+
+
+def test_wait_while_checking_stays_in_probe_cause():
+    orc = DialogueOrchestrator(use_llm=False)
+    orc.start_call()
+    orc.handle_utterance("103동 1204호 홍길동입니다")
+    orc.handle_utterance("보일러 온도조절기에 불이 안 들어와요")
+    reply = orc.handle_utterance("잠시만 확인해볼게.")
+    assert orc.state == DialogueState.PROBE_CAUSE
+    assert "기다리" in reply or "확인해 보시고" in reply
+    assert orc.session.cause_detail is None
+
+
+def test_personal_computer_rejected_immediately():
+    orc = DialogueOrchestrator(use_llm=False)
+    welcome = orc.start_call()
+    assert "단지" in welcome
+    orc.handle_utterance("푸른숲마을 101동 1103호 권승민이야")
+    assert orc.session.apartment_name == "푸른숲마을"
+    reply = orc.handle_utterance("여기 내꺼 컴퓨터 고쳐줄 수 있어?")
+    assert orc.state == DialogueState.CLOSED
+    assert "대상" in reply or "제조사" in reply
+    assert orc.session.ticket_id is None
+
+
+def test_phone_number_formatted_for_tts():
+    from backend.server import _format_phone_for_tts
+    assert _format_phone_for_tts("휴대폰 번호 010-2842-7339로 저장했습니다.") == "휴대폰 번호 공일공 이팔사이 칠삼삼구로 저장했습니다."
 
 
 
@@ -453,11 +481,30 @@ def test_unregistered_household_collects_phone_and_apartment(monkeypatch):
         "2동 104호고 김철수야", "1단지요", "네 맞아요", "보일러에서 온수가 안 나와요", "오래돼서 그런 것 같아요", "네 접수해 주세요",
     )
     assert orc.state == DialogueState.COLLECT_CONTACT and "휴대폰 번호" in replies[6]
-    r = orc.handle_utterance("공일공 일이삼사 오육칠팔이요")
-    assert orc.session.phone == "010-1234-5678" and "단지" in r
-    orc.handle_utterance("푸른숲마을이요")
+    r_ask = orc.handle_utterance("공일공 일이삼사 오육칠팔이요")
+    assert "010-1234-5678 맞으신가요" in r_ask
+    r_ok = orc.handle_utterance("네 맞아요")
+    assert "010-1234-5678로 확인했습니다" in r_ok
+    assert orc.session.phone == "010-1234-5678"
     assert orc.state == DialogueState.TICKET_ISSUED
-    assert sent["phone"] == "010-1234-5678" and sent["apartment_name"] == "푸른숲마을" and sent["urgency"] == "HIGH"
+    assert sent["phone"] == "010-1234-5678" and sent["apartment_name"] == "1단지" and sent["urgency"] == "HIGH"
+
+
+def test_phone_confirmation_reject_and_reenter(monkeypatch):
+    monkeypatch.setattr("backend.dialogue.orchestrator.create_ticket",
+                        lambda s: {"registered": True, "ticket_id": "MW-2", "complaint_id": "c2"})
+    orc, _ = talk(
+        "푸른숲마을 101동 1103호 권승민입니다", "보일러에서 온수가 안 나와요", "오래돼서 그런 것 같아요", "네 접수해 주세요",
+    )
+    assert orc.state == DialogueState.COLLECT_CONTACT
+    r1 = orc.handle_utterance("공일공이팔사이 칠삼삼구")
+    assert "010-2842-7339 맞으신가요" in r1
+    r2 = orc.handle_utterance("아니요 010-1234-5678이야")
+    assert "010-1234-5678 맞으신가요" in r2
+    r3 = orc.handle_utterance("네 맞아요")
+    assert "010-1234-5678로 확인했습니다" in r3
+    assert orc.session.phone == "010-1234-5678"
+    assert orc.state == DialogueState.TICKET_ISSUED
 
 
 @pytest.mark.parametrize("text,phone", [
@@ -547,3 +594,73 @@ def test_yes_to_check_question_goes_straight_to_procedure():
 def test_short_answer_is_not_treated_as_unknown_cause():
     orc, replies = talk("103동 1204호 홍길동", "안방 전등이 안 켜져요", "어제부터요")
     assert orc.state == DialogueState.ADVISE_COST and "괜찮아요" not in replies[3]   # '모른다'고 하지 않았으면 바로 판정
+
+
+# ── STT 오인식 보정 테스트 ──────────
+
+def test_stt_phonetic_resident_name():
+    orc, _ = talk("101동 501호 이형이 입니다.")
+    assert orc.session.building == "101동"
+    assert orc.session.unit == "501호"
+    assert orc.session.resident_name == "이영희"
+    assert orc.state == DialogueState.ASK_FACILITY
+
+
+def test_stt_dong_ho_typo_normalization():
+    orc, _ = talk("105동 1500이로 김민수입니다.")
+    assert orc.session.building == "105동"
+    assert orc.session.unit == "1501호"
+    assert orc.session.resident_name == "김민수"
+    assert orc.state == DialogueState.ASK_FACILITY
+
+
+def test_stt_space_stripped_personal_item():
+    orc, _ = talk("한빛센트럴 101동 1103호 홍길동입니다", "개인적으로 구매한 공기청 전기가 고장 났어요")
+    assert orc.state == DialogueState.CLOSED
+
+
+def test_stt_rag_typo_normalization_gongdong_hyeonggwan():
+    orc, _ = talk("한빛센트럴 101동 1103호 홍길동입니다", "1층 공동형관 자동문이 안 열려요")
+    assert orc.session.facility_item_id == "2-1-15"
+
+
+def test_stt_self_handle_closing_without_ticket():
+    orc, _ = talk(
+        "한빛센트럴 101동 1103호 홍길동입니다",
+        "거실, 천장 형광 등이 깜빡거려요.",
+        "정구 수명이 다 된 것 같아요. 안 갈아 봤어요.",
+        "네 알겠어요. 제가 처리할게요.",
+    )
+    assert orc.state == DialogueState.CLOSED
+    assert orc.session.ticket_id is None
+
+
+def test_require_danji_when_name_then_dongho():
+    orc, replies = talk("안녕 난 권승민이이ㅑ", "101동 1103호야")
+    assert orc.state == DialogueState.IDENTIFY_RESIDENT
+    assert "단지" in replies[1]
+    assert "단지" in replies[2]
+    orc.handle_utterance("푸른숲마을이야")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert orc.session.apartment_name == "푸른숲마을"
+    assert orc.session.resident_name == "권승민"
+
+
+def test_require_danji_when_dongho_then_name():
+    orc, replies = talk("101동 1103호야", "권승민이야")
+    assert orc.state == DialogueState.IDENTIFY_RESIDENT
+    assert "단지" in replies[2]
+    orc.handle_utterance("푸른숲마을")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert orc.session.apartment_name == "푸른숲마을"
+
+
+def test_greeting_and_danji_not_treated_as_name():
+    orc, replies = talk("안녕 난 101동 1103호 살아", "한빛 센트럴이야")
+    assert orc.state == DialogueState.IDENTIFY_RESIDENT
+    assert orc.session.apartment_name == "한빛센트럴"
+    assert orc.session.resident_name is None
+    assert "성함" in replies[2]
+    orc.handle_utterance("권승민이야")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert orc.session.resident_name == "권승민"

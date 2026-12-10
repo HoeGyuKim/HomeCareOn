@@ -74,12 +74,21 @@ function saveSessionId(id: string | null) {
 }
 
 /** TTS 낭독용 텍스트 정제 (마크다운, 특수기호, 영문 티켓번호를 자연스러운 한국어 구어로 변환) */
+const TTS_DIGIT: Record<string, string> = {
+  "0": "공", "1": "일", "2": "이", "3": "삼", "4": "사",
+  "5": "오", "6": "육", "7": "칠", "8": "팔", "9": "구",
+};
+
 function cleanTextForSpeech(text: string): string {
   return text
+    .replace(/\([^)]*\)/g, "") // 괄호 부가 설명 제거
     .replace(/\*\*(.*?)\*\*/g, "$1") // bold 제거
     .replace(/\*(.*?)\*/g, "$1") // italic 제거
     .replace(/TKT-[A-Za-z0-9-]+/gi, "접수 번호") // 티켓 번호 기계적 낭독 방지
     .replace(/https?:\/\/\S+/g, "") // URL 제거
+    .replace(/(?<!\d)(01\d)[-\s]?(\d{3,4})[-\s]?(\d{4})(?!\d)/g, (_, a: string, b: string, c: string) =>
+      [a, b, c].map((g) => [...g].map((d) => TTS_DIGIT[d] ?? d).join("")).join(" "),
+    )
     .replace(/[#\-~_]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -105,6 +114,7 @@ export default function AgentCall() {
   // 음성 엔진(STT / TTS) 상태
   const [isListening, setIsListening] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [ttsVoice, setTtsVoice] = useState<"ko-KR-InJoonNeural" | "ko-KR-SunHiNeural">("ko-KR-InJoonNeural");
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false); // 녹음한 말을 신경망 STT로 글로 바꾸는 중
 
@@ -146,7 +156,7 @@ export default function AgentCall() {
   }, [phoneMode, ended]);
 
   /** TTS: 한국어 신경망 보이스로만 낭독. 재생에 실패해도 브라우저 내장(일반) 음성으로 바꾸지 않고 안내만 한다 */
-  const speak = (text: string) => {
+  const speak = (text: string, overrideVoice?: "ko-KR-InJoonNeural" | "ko-KR-SunHiNeural") => {
     if (!ttsEnabled) return;
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
@@ -162,7 +172,10 @@ export default function AgentCall() {
       if (phoneModeRef.current && !endedRef.current) setTimeout(() => void startListening(), 300);
     };
 
-    const audio = new Audio(`/api/tts?text=${encodeURIComponent(cleaned)}`);
+    const voice = overrideVoice ?? ttsVoice;
+    const audio = new Audio(
+      `/api/tts?text=${encodeURIComponent(cleaned)}&voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent("+10%")}`,
+    );
     currentAudioRef.current = audio;
     setIsSpeaking(true);
     audio.onended = afterSpeech;
@@ -638,6 +651,25 @@ export default function AgentCall() {
               <PhoneCall className="size-3.5" />
               <span>실제 통화 시연 모드</span>
             </button>
+
+            {/* 보이스 선택 (남성 InJoon / 여성 SunHi, +10% 대화 속도) */}
+            <select
+              value={ttsVoice}
+              onChange={(e) => {
+                const nextVoice = e.target.value as "ko-KR-InJoonNeural" | "ko-KR-SunHiNeural";
+                setTtsVoice(nextVoice);
+                const lastAgentMsg = [...(view?.messages ?? [])].reverse().find((m) => m.role === "agent");
+                speak(
+                  lastAgentMsg?.text || "안녕하세요, SH 시설물 접수센터입니다. 무엇을 도와드릴까요?",
+                  nextVoice,
+                );
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+              title="상담원 목소리 선택 (선택 시 바로 미리듣기)"
+            >
+              <option value="ko-KR-InJoonNeural">남성 (InJoon)</option>
+              <option value="ko-KR-SunHiNeural">여성 (SunHi)</option>
+            </select>
 
             {/* 음성 안내 켜기/끄기 토글 버튼 */}
             <button
