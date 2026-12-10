@@ -1,10 +1,10 @@
 "use client";
 
-import { CalendarCheck, CalendarX, ChevronLeft, ChevronRight, CircleCheck, House, Loader2, Wrench } from "lucide-react";
+import { CalendarCheck, CalendarX, Camera, ChevronLeft, ChevronRight, CircleCheck, House, Loader2, Wrench, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/client-api";
-import { cn } from "@/lib/utils";
+import { cn, resizeImage } from "@/lib/utils";
 
 type Period = "AM" | "PM" | "ALLDAY";
 interface Slot {
@@ -25,6 +25,7 @@ interface ScheduleView {
   contractorName: string | null;
   slots: Slot[];
   chosen: Slot | null;
+  photos?: string[];
 }
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -69,8 +70,33 @@ function SchedulePick() {
   const [day, setDay] = useState<string | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [cursor, setCursor] = useState<{ y: number; m: number } | null>(null);
-  const [sending, setSending] = useState<"" | "choose" | "decline">("");
+  const [sending, setSending] = useState<"" | "choose" | "decline" | "photos">("");
   const [confirmDecline, setConfirmDecline] = useState(false);
+  const [photos, setPhotos] = useState<string[]>([]);
+
+  const addPhotos = async (files: FileList | null) => {
+    if (!files) return;
+    const existingCount = view?.photos?.length ?? 0;
+    const room = Math.max(0, 5 - existingCount - photos.length);
+    if (room === 0) return;
+    const picked = Array.from(files).filter((f) => f.type.startsWith("image/")).slice(0, room);
+    const urls = await Promise.all(picked.map((f) => resizeImage(f)));
+    setPhotos((prev) => [...prev, ...urls]);
+  };
+
+  const uploadExtraPhotos = async () => {
+    if (photos.length === 0) return;
+    setSending("photos");
+    setError("");
+    try {
+      setView(await api<ScheduleView>(`/api/schedule/${token}`, { method: "POST", json: { action: "photos", photos } }));
+      setPhotos([]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSending("");
+    }
+  };
 
   useEffect(() => {
     api<ScheduleView>(`/api/schedule/${token}`)
@@ -103,6 +129,46 @@ function SchedulePick() {
             {view.contractorName ? `${view.contractorName} 기사님이 방문합니다. ` : ""}확정 내용은 문자로도 보내드렸어요.
           </p>
         </section>
+        <section className="card space-y-3 p-4">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-semibold text-slate-900">현장 참고 사진 ({(view.photos?.length ?? 0) + photos.length}/5)</p>
+            {(view.photos?.length ?? 0) + photos.length < 5 && (
+              <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                <Camera className="size-3.5" /> 사진 추가
+                <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => addPhotos(e.target.files)} />
+              </label>
+            )}
+          </div>
+          {((view.photos?.length ?? 0) > 0 || photos.length > 0) ? (
+            <div className="flex flex-wrap gap-2">
+              {view.photos?.map((src, i) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={`saved-${i}`} src={src} alt={`첨부 사진 ${i + 1}`} className="size-20 rounded-lg border border-slate-200 object-cover" />
+              ))}
+              {photos.map((src, i) => (
+                <div key={`new-${i}`} className="relative size-20 overflow-hidden rounded-lg border border-blue-300">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={src} alt={`추가 사진 ${i + 1}`} className="size-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setPhotos((p) => p.filter((_, idx) => idx !== i))}
+                    className="absolute top-1 right-1 rounded-full bg-slate-900/70 p-0.5 text-white"
+                    aria-label="사진 삭제"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">고장 부위 사진을 올려 주시면 기사님 방문 전 준비에 큰 도움이 됩니다.</p>
+          )}
+          {photos.length > 0 && (
+            <button onClick={uploadExtraPhotos} disabled={sending === "photos"} className="btn-primary w-full py-2 text-sm">
+              {sending === "photos" ? "업로드 중…" : `사진 ${photos.length}장 저장하기`}
+            </button>
+          )}
+        </section>
       </Shell>
     );
   }
@@ -130,7 +196,13 @@ function SchedulePick() {
     setSending(action);
     setError("");
     try {
-      setView(await api<ScheduleView>(`/api/schedule/${token}`, { method: "POST", json: action === "choose" ? { action, index: picked } : { action } }));
+      setView(
+        await api<ScheduleView>(`/api/schedule/${token}`, {
+          method: "POST",
+          json: action === "choose" ? { action, index: picked, photos } : { action, photos },
+        }),
+      );
+      setPhotos([]);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -208,6 +280,43 @@ function SchedulePick() {
           </div>
         </section>
       )}
+
+      <section className="card space-y-2.5 p-3.5" aria-label="현장 사진 첨부">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-semibold text-slate-800">현장 사진 첨부 <span className="text-xs font-normal text-slate-400">(선택, 최대 5장)</span></p>
+            <p className="text-xs text-slate-500">참고할 수 있는 고장 부위 사진을 올려주시면 점검에 도움이 됩니다.</p>
+          </div>
+          {(view.photos?.length ?? 0) + photos.length < 5 && (
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100">
+              <Camera className="size-3.5" /> 사진 선택
+              <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => addPhotos(e.target.files)} />
+            </label>
+          )}
+        </div>
+        {((view.photos?.length ?? 0) > 0 || photos.length > 0) && (
+          <div className="flex flex-wrap gap-2">
+            {view.photos?.map((src, i) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={`saved-${i}`} src={src} alt={`기존 사진 ${i + 1}`} className="size-16 rounded-lg border border-slate-200 object-cover" />
+            ))}
+            {photos.map((src, i) => (
+              <div key={`pick-${i}`} className="relative size-16 overflow-hidden rounded-lg border border-blue-300">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={src} alt={`첨부 사진 ${i + 1}`} className="size-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setPhotos((p) => p.filter((_, idx) => idx !== i))}
+                  className="absolute top-0.5 right-0.5 rounded-full bg-slate-900/70 p-0.5 text-white"
+                  aria-label="사진 삭제"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {error && <p className="px-1 text-sm text-red-600">{error}</p>}
 

@@ -89,7 +89,7 @@ export async function sendScheduleOffer(id: string, rawSlots: unknown, baseUrl: 
   const smsText = [
     `[SH 시설물 접수] ${c.receiptNo}`,
     `${c.apartmentName} ${c.building}동 ${c.unit}호 ${facilityOf(c)} 방문 점검 가능 일정입니다.`,
-    `아래 링크에서 편하신 일정을 하나 골라 주시면 방문 일정이 확정됩니다.`,
+    `아래 링크에서 편하신 일정을 고르고 참고할 수 있는 현장 사진도 함께 첨부해 주세요.`,
     link,
   ].join("\n");
   const now = new Date();
@@ -147,7 +147,25 @@ export async function getPublicSchedule(token: string) {
     contractorName: contractor?.name ?? null,
     slots: o.slots.map((s) => ({ ...s, label: slotLabel(s) })),
     chosen: o.chosen ? { ...o.chosen, label: slotLabel(o.chosen) } : null,
+    photos: c.photos ?? [],
   };
+}
+
+function mergePhotos(existing: string[], incoming: unknown): { photos: string[]; added: number } {
+  if (!Array.isArray(incoming) || incoming.length === 0) return { photos: existing, added: 0 };
+  const valid = incoming.filter(
+    (x): x is string => typeof x === "string" && (x.startsWith("data:image/") || /^https?:\/\//.test(x)),
+  );
+  const merged = [...existing];
+  let added = 0;
+  for (const url of valid) {
+    if (merged.length >= 5) break;
+    if (!merged.includes(url)) {
+      merged.push(url);
+      added++;
+    }
+  }
+  return { photos: merged, added };
 }
 
 async function respondable(token: string) {
@@ -159,7 +177,7 @@ async function respondable(token: string) {
   return { c, o };
 }
 
-export async function chooseSlot(token: string, index: unknown) {
+export async function chooseSlot(token: string, index: unknown, incomingPhotos?: unknown) {
   const { c, o } = await respondable(token);
   const i = Number(index);
   if (!Number.isInteger(i) || i < 0 || i >= o.slots.length) throw new ServiceError("방문 일정을 하나 골라 주세요.");
@@ -167,12 +185,15 @@ export async function chooseSlot(token: string, index: unknown) {
   const { complaints, contractors } = getRepositories();
   const contractor = c.contractorId ? await contractors.get(c.contractorId) : null;
   const ts = new Date().toISOString();
+  const { photos, added } = mergePhotos(c.photos ?? [], incomingPhotos);
+  const photoNote = added > 0 ? ` · 현장 사진 ${added}장 첨부` : "";
 
   await complaints.update(c.id, {
     scheduleOffer: { ...o, status: "CHOSEN", chosen: slot, respondedAt: ts },
     status: "SCHEDULED",
+    photos,
     updatedAt: ts,
-    history: history(c, `거주자 방문 일정 선택 → 확정: ${slotLabel(slot)} (문자 링크)`, "SYSTEM", "SCHEDULED"),
+    history: history(c, `거주자 방문 일정 선택 → 확정: ${slotLabel(slot)} (문자 링크${photoNote})`, "SYSTEM", "SCHEDULED"),
   });
   await sendSms(
     c.phone,
@@ -188,13 +209,29 @@ export async function chooseSlot(token: string, index: unknown) {
   return getPublicSchedule(token);
 }
 
-export async function declineSlots(token: string) {
+export async function declineSlots(token: string, incomingPhotos?: unknown) {
   const { c, o } = await respondable(token);
   const ts = new Date().toISOString();
+  const { photos, added } = mergePhotos(c.photos ?? [], incomingPhotos);
+  const photoNote = added > 0 ? ` (현장 사진 ${added}장 첨부)` : "";
   await getRepositories().complaints.update(c.id, {
     scheduleOffer: { ...o, status: "DECLINED", respondedAt: ts },
+    photos,
     updatedAt: ts,
-    history: history(c, "거주자: 보낸 일정 중 가능한 날짜 없음 → 업체와 재조율 필요", "SYSTEM"),
+    history: history(c, `거주자: 보낸 일정 중 가능한 날짜 없음 → 업체와 재조율 필요${photoNote}`, "SYSTEM"),
+  });
+  return getPublicSchedule(token);
+}
+
+export async function attachSchedulePhotos(token: string, incomingPhotos: unknown) {
+  const c = await findByToken(token);
+  const { photos, added } = mergePhotos(c.photos ?? [], incomingPhotos);
+  if (added === 0) throw new ServiceError("추가할 현장 사진을 선택해 주세요. (최대 5장)");
+  const ts = new Date().toISOString();
+  await getRepositories().complaints.update(c.id, {
+    photos,
+    updatedAt: ts,
+    history: history(c, `거주자 현장 사진 ${added}장 추가 첨부 (문자 링크)`, "SYSTEM"),
   });
   return getPublicSchedule(token);
 }

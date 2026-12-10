@@ -60,9 +60,14 @@ export default function ComplaintList({ items, contractors, emptyText = "조건�
                   </p>
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap text-slate-700">
-                  <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1.5">
                     {DEFECT_LABEL[c.defectType]}
-                    {c.photos.length > 0 && <Camera className="size-3.5 text-slate-400" aria-label="사진 첨부" />}
+                    {c.photos.length > 0 && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-medium text-blue-700" title={`현장 사진 ${c.photos.length}장 첨부`}>
+                        <Camera className="size-3" aria-label="사진 첨부" />
+                        {c.photos.length}
+                      </span>
+                    )}
                   </span>
                 </td>
                 <td className="px-4 py-3">
