@@ -9,7 +9,7 @@
 
 | 이름 | 소속 학과 | 이메일 |
 | --- | --- | --- |
-| 권승민 | 정보공학전공 | name1@example.com |
+| 권승민 | 정보공학전공 | wg433@hanyang.ac.kr |
 | 김회규 | 정보공학전공 | ykkim0019@hanyang.ac.kr |
 | 조준혁 | 정보공학전공 | whwnsgur5@hanyang.ac.kr |
 
