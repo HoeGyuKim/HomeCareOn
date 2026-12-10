@@ -168,7 +168,10 @@ def decide_liability(item: Item, cause_text: str = "", symptom_text: str = "",
     cats = C.classify_resident(cause_text) | C.classify_resident(symptom_text)
     ordered = [c for c in C.PRIORITY if c in cats]
     recent = is_recent(move_in_date, today)
+    # 입주일을 모르면(세대 DB 미등록 등) '입주후 1개월내' 단서를 맞다/아니다로 정할 수 없다
+    move_in_unknown = _parse_date(move_in_date) is None
     landlord, expired = _index(item.landlord, "landlord", recent)
+    expired_cats = {c for e in expired for c in C.classify_standard(e.text, "landlord")}
     tenant, _ = _index(item.tenant, "tenant", recent)
     principles = load_principles()
 
@@ -217,6 +220,10 @@ def decide_liability(item: Item, cause_text: str = "", symptom_text: str = "",
             if tenant_any:
                 msg += f" 다만 점검 결과 {tenant_any} 등으로 확인되면 거주자 부담으로 바뀔 수 있습니다."
             return make(SH_REPAIR, cat, msg)
+        if in_t and not in_l and move_in_unknown and cat in expired_cats:
+            msg = (f"{table} '{_say([e for e in expired if cat in C.classify_standard(e.text, 'landlord')])}'은 "
+                   f"입주 후 1개월 안이면 SH 부담이고 그 뒤에는 거주자 부담이라, 입주일을 확인한 뒤 최종 결정됩니다.")
+            return make(SITE_CHECK, cat, msg)
         if in_t and not in_l:
             if cat == C.MALFUNCTION and expired:
                 msg = (f"{table} 작동불량은 입주 후 1개월 안에만 SH 부담이라, "

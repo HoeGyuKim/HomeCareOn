@@ -31,6 +31,8 @@ app = FastAPI(title="HomeCareOn 대화 엔진", version="0.1.0")
 
 SESSION_TTL = 2 * 60 * 60
 _sessions: Dict[str, tuple[float, DialogueOrchestrator]] = {}
+# 통화별 잠금: 같은 통화에 발화가 동시에 두 번 오면('네' 두 번 전송 등) 접수가 두 건 생기지 않도록 차례로 처리한다
+_session_locks: Dict[str, threading.Lock] = {}
 
 # 웹 화면이 "지금 무엇을 기다리는지" 표시할 때 쓰는 값 (defect-care 의 Awaiting 과 맞춤)
 AWAITING = {
@@ -68,6 +70,7 @@ def _get(session_id: str) -> DialogueOrchestrator:
     for sid, (t, _) in list(_sessions.items()):
         if now - t > SESSION_TTL:
             _sessions.pop(sid, None)
+            _session_locks.pop(sid, None)
     if session_id not in _sessions:
         raise HTTPException(404, "통화가 종료되었거나 만료되었습니다. 새 통화를 시작하세요.")
     _, orc = _sessions[session_id]
@@ -102,13 +105,15 @@ def start_session():
     orc = DialogueOrchestrator(use_llm=bool(load_api_key()))
     sid = uuid.uuid4().hex
     _sessions[sid] = (time.time(), orc)
+    _session_locks[sid] = threading.Lock()
     return _view(sid, orc, orc.start_call())
 
 
 @app.post("/api/dialogue/sessions/{session_id}/messages")
 def send_message(session_id: str, body: Utterance):
     orc = _get(session_id)
-    return _view(session_id, orc, orc.handle_utterance(body.text))
+    with _session_locks.setdefault(session_id, threading.Lock()):
+        return _view(session_id, orc, orc.handle_utterance(body.text))
 
 
 @app.get("/api/dialogue/sessions/{session_id}")

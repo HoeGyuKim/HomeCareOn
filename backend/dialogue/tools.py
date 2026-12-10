@@ -67,7 +67,7 @@ def lookup_household(building: str, unit: str) -> Optional[Dict[str, Any]]:
             "resident_name": None,
             "phone": None,
             "apartment_name": None,
-            "move_in_date": "2020-01-01",
+            "move_in_date": None,  # 모름: '입주후 1개월내' 기준은 판정에서 '점검 후 결정'으로 남긴다
             "devices": {},
             "registered": False,
         }

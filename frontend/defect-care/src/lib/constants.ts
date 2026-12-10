@@ -23,6 +23,23 @@ export const STATUS_FLOW: ComplaintStatus[] = [
   "COMPLETED",
 ];
 
+/**
+ * 관리자가 '처리 상태 변경'으로 옮길 수 있는 상태.
+ * 앞으로는 단계를 건너뛸 수 있고, 뒤로는 한 단계(재조율·재작업)만 돌아갈 수 있다.
+ * 처리 완료 → 접수처럼 처음으로 되돌리면 배정 업체·일정 링크가 남아 꼬이므로 막는다.
+ */
+export const STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
+  RECEIVED: ["PENDING_REVIEW", "ASSIGNED"],
+  PENDING_REVIEW: ["RECEIVED", "ASSIGNED"],
+  ASSIGNED: ["SCHEDULED", "IN_PROGRESS", "PENDING_REVIEW"],
+  SCHEDULED: ["IN_PROGRESS", "COMPLETED", "ASSIGNED"],
+  IN_PROGRESS: ["COMPLETED", "SCHEDULED"],
+  COMPLETED: ["IN_PROGRESS"],
+};
+
+/** 거주자가 방문 일정 링크로 응답할 수 있는 민원 상태 (업체 배정 후 ~ 작업 시작 전) */
+export const SCHEDULE_RESPONDABLE: ComplaintStatus[] = ["ASSIGNED", "SCHEDULED"];
+
 export const STATUSES: { value: ComplaintStatus; label: string }[] = [
   { value: "RECEIVED", label: "접수" },
   { value: "PENDING_REVIEW", label: "관리자 확인 대기" },

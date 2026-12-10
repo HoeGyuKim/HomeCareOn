@@ -267,10 +267,10 @@ def test_negated_damage_not_classified_as_damage():
 def test_since_move_in_old_date_and_persisting_complaint_closes():
     orc = DialogueOrchestrator(use_llm=False)
     orc.start_call()
-    orc.handle_utterance("한빛센트럴 101동 1103호 홍길동입니다")
+    orc.handle_utterance("한빛센트럴 103동 1204호 홍길동입니다")  # 세대 DB 입주일 2021-04-10
     orc.handle_utterance("화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어")
     reply = orc.handle_utterance("파손은 없어. 그냥 올때부터 때가 끼어있었어")
-    assert "2020-01-01" in reply and "오래" in reply
+    assert "2021-04-10" in reply and "오래" in reply
     assert "방문 점검 접수를 진행해 드릴까요" not in reply
     assert orc.state == DialogueState.ADVISE_COST
 

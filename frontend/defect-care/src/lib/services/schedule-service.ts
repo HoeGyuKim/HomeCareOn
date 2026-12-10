@@ -8,10 +8,11 @@
 // 3. 맞는 날이 없으면 거주자가 '가능한 날짜가 없어요'를 눌러 관리자에게 재조율을 요청한다.
 // ─────────────────────────────────────────────
 import "server-only";
-import { DEFECT_LABEL } from "../constants";
+import { DEFECT_LABEL, SCHEDULE_RESPONDABLE, STATUS_LABEL } from "../constants";
 import { getRepositories } from "../repositories";
 import type { Complaint, ScheduleOffer, VisitPeriod, VisitSlot } from "../types";
 import { getComplaintDetail, ServiceError } from "./complaint-service";
+import { withLock } from "./lock";
 import { sendSms } from "./sms";
 
 export const MAX_SLOTS = 5;
@@ -62,10 +63,15 @@ function history(c: Complaint, note: string, actor: "ADMIN" | "SYSTEM", status =
 // ── 1. 관리자: 방문 가능 일정 문자 발송 ──
 
 export async function sendScheduleOffer(id: string, rawSlots: unknown, baseUrl: string) {
+  return withLock(`complaint:${id}`, () => sendScheduleOfferUnlocked(id, rawSlots, baseUrl));
+}
+
+async function sendScheduleOfferUnlocked(id: string, rawSlots: unknown, baseUrl: string) {
   const { complaints, contractors } = getRepositories();
   const c = await complaints.get(id);
   if (!c) throw new ServiceError("민원을 찾을 수 없습니다.", 404);
-  if (c.status === "COMPLETED") throw new ServiceError("처리 완료된 민원입니다.");
+  if (!SCHEDULE_RESPONDABLE.includes(c.status))
+    throw new ServiceError(`'${STATUS_LABEL[c.status]}' 상태에서는 방문 일정을 보낼 수 없습니다. (업체 배정·작업 예정 단계에서만 가능)`);
   if (!c.contractorId) throw new ServiceError("업체를 먼저 배정한 뒤, 업체와 조율한 일정을 보내 주세요.");
 
   if (!Array.isArray(rawSlots) || rawSlots.length === 0) throw new ServiceError("방문 가능 일정을 1개 이상 입력하세요.");
@@ -104,9 +110,9 @@ export async function sendScheduleOffer(id: string, rawSlots: unknown, baseUrl: 
     link,
     smsText,
   };
-  await sendSms(c.phone, smsText);
   const contractor = await contractors.get(c.contractorId);
-  await complaints.update(id, {
+  // 저장이 끝난 뒤 문자를 보낸다 (저장 실패 시 거주자가 열리지 않는 링크를 받지 않도록)
+  const saved = await complaints.update(id, {
     scheduleOffer: offer, // 새로 보내면 이전 링크는 무효
     updatedAt: offer.sentAt,
     history: history(
@@ -115,6 +121,8 @@ export async function sendScheduleOffer(id: string, rawSlots: unknown, baseUrl: 
       "ADMIN",
     ),
   });
+  if (!saved) throw new ServiceError("방문 일정을 저장하지 못했습니다. 다시 시도해 주세요.", 500);
+  await sendSms(c.phone, smsText);
   return getComplaintDetail(id);
 }
 
@@ -168,16 +176,29 @@ function mergePhotos(existing: string[], incoming: unknown): { photos: string[];
   return { photos: merged, added };
 }
 
+/** 링크로 응답할 수 있는지. 민원이 이미 작업 중·완료됐거나 접수 단계로 돌아갔으면 옛 링크로 일정을 바꿀 수 없다 */
 async function respondable(token: string) {
   const c = await findByToken(token);
   const o = c.scheduleOffer!;
   if (expired(o)) throw new ServiceError("링크 유효기간(7일)이 지났습니다. 접수센터로 연락해 주세요.", 410);
+  if (!SCHEDULE_RESPONDABLE.includes(c.status))
+    throw new ServiceError(`이 접수 건은 현재 '${STATUS_LABEL[c.status]}' 상태라 링크로 일정을 바꿀 수 없습니다. 접수센터로 연락해 주세요.`, 409);
   if (o.status === "CHOSEN") throw new ServiceError(`이미 방문 일정이 확정되었습니다: ${slotLabel(o.chosen!)}`, 409);
   if (o.status === "DECLINED") throw new ServiceError("이미 '가능한 날짜 없음'으로 응답하셨습니다. 담당 직원이 다시 연락드립니다.", 409);
   return { c, o };
 }
 
+/** 토큰의 민원 단위로 잠그고 실행한다: '선택'을 두 번 눌러도 두 번째는 '이미 확정' 응답을 받는다 */
+async function withTokenLock<T>(token: string, fn: () => Promise<T>): Promise<T> {
+  const c = await findByToken(token);
+  return withLock(`complaint:${c.id}`, fn);
+}
+
 export async function chooseSlot(token: string, index: unknown, incomingPhotos?: unknown) {
+  return withTokenLock(token, () => chooseSlotUnlocked(token, index, incomingPhotos));
+}
+
+async function chooseSlotUnlocked(token: string, index: unknown, incomingPhotos?: unknown) {
   const { c, o } = await respondable(token);
   const i = Number(index);
   if (!Number.isInteger(i) || i < 0 || i >= o.slots.length) throw new ServiceError("방문 일정을 하나 골라 주세요.");
@@ -210,6 +231,10 @@ export async function chooseSlot(token: string, index: unknown, incomingPhotos?:
 }
 
 export async function declineSlots(token: string, incomingPhotos?: unknown) {
+  return withTokenLock(token, () => declineSlotsUnlocked(token, incomingPhotos));
+}
+
+async function declineSlotsUnlocked(token: string, incomingPhotos?: unknown) {
   const { c, o } = await respondable(token);
   const ts = new Date().toISOString();
   const { photos, added } = mergePhotos(c.photos ?? [], incomingPhotos);
@@ -224,7 +249,13 @@ export async function declineSlots(token: string, incomingPhotos?: unknown) {
 }
 
 export async function attachSchedulePhotos(token: string, incomingPhotos: unknown) {
+  return withTokenLock(token, () => attachSchedulePhotosUnlocked(token, incomingPhotos));
+}
+
+async function attachSchedulePhotosUnlocked(token: string, incomingPhotos: unknown) {
   const c = await findByToken(token);
+  if (expired(c.scheduleOffer!)) throw new ServiceError("링크 유효기간(7일)이 지났습니다. 접수센터로 연락해 주세요.", 410);
+  if (c.status === "COMPLETED") throw new ServiceError("처리 완료된 접수 건이라 사진을 더 올릴 수 없습니다.", 409);
   const { photos, added } = mergePhotos(c.photos ?? [], incomingPhotos);
   if (added === 0) throw new ServiceError("추가할 현장 사진을 선택해 주세요. (최대 5장)");
   const ts = new Date().toISOString();

@@ -7,7 +7,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import ScheduleOfferCard from "@/components/ScheduleOfferCard";
 import { ErrorBox, SectionTitle, Spinner, StatusBadge, UrgencyBadge } from "@/components/ui";
 import { api } from "@/lib/client-api";
-import { DEFECT_LABEL, STATUS_FLOW, STATUS_LABEL, STATUSES } from "@/lib/constants";
+import { DEFECT_LABEL, STATUS_FLOW, STATUS_LABEL, STATUS_TRANSITIONS, STATUSES } from "@/lib/constants";
 import { DISTRICT_NAMES } from "@/lib/seoul";
 import type { Apartment, AssignmentResult, Complaint, ComplaintStatus, Contractor } from "@/lib/types";
 import { cn, formatDateTime } from "@/lib/utils";
@@ -435,7 +435,7 @@ function DetailView() {
               <div className="grid grid-cols-[1fr_auto] gap-2">
                 <select className="input" value={nextStatus} onChange={(e) => setNextStatus(e.target.value as ComplaintStatus)}>
                   <option value="">상태 직접 선택</option>
-                  {STATUSES.filter((s) => s.value !== c.status).map((s) => (
+                  {STATUSES.filter((s) => STATUS_TRANSITIONS[c.status].includes(s.value)).map((s) => (
                     <option key={s.value} value={s.value}>{s.label}</option>
                   ))}
                 </select>

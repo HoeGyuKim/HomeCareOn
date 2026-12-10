@@ -83,10 +83,13 @@ class DialogueOrchestrator:
         "갈아볼게", "갈아 볼게", "사서 갈", "고쳐볼게", "제가 할게", "제가 청소", "제가 뚫",
         "제가 처리", "직접 처리", "알아서 할", "제가 알아서",
     ]
+    # '접수는 안 할게요', '신청 안 할래요', '접수하지 마세요', '하지 말아 주세요', '싫어요'처럼
+    # 거절 어미가 붙은 경우. '접수'가 들어 있어도 동의로 보면 안 된다.
+    NO_PATTERN = re.compile(r"안\s?(할|해|하겠|하고|함|받을|받고)|하지\s?(마|말|않)|말아\s?주|싫")
 
     def _rule_intent(self, user_text: str) -> str:
         """'affirmative' | 'negative' | 'unknown'"""
-        if any(k in user_text for k in self.NO_KEYWORDS):
+        if any(k in user_text for k in self.NO_KEYWORDS) or self.NO_PATTERN.search(user_text):
             return "negative"
         if self.YES_SHORT.search(user_text) or any(k in user_text for k in self.YES_KEYWORDS):
             return "affirmative"
@@ -707,14 +710,21 @@ class DialogueOrchestrator:
                 reply = probe["follow_up_question"].strip()
                 self._record_history("Assistant", reply)
                 return reply
+            # 비용 부담은 LLM이 정하지 않는다: LLM이 고른 원인 범주는 거주자가 실제로 말한(또는 상담원 확인 질문에
+            # '네'로 답한) 원인 중 하나일 때만 판정 입력을 좁히는 데 쓴다. 그 밖에는 거주자 말 그대로 규칙 판정한다.
             suspected = probe.get("suspected_category")
-            if suspected and suspected != "불명":
-                # 부정 표현('동파/충격 없음')이 정규식에서 오판되지 않도록 LLM이 판별한 핵심 원인 범주를 전달
+            if suspected and suspected != "불명" and suspected in self._resident_stated_causes(last_q, user_text, answered_check):
                 clean_cause = suspected
-            elif probe.get("clean_cause"):
-                clean_cause = probe["clean_cause"]
 
         return self._decide_and_advise(user_text, clean_cause)
+
+    def _resident_stated_causes(self, last_q: str, user_text: str, answered_check: bool) -> set:
+        """거주자 본인 말로 확인된 원인 범주. 확인 질문("부딪히신 적 있나요?")에 동의했으면 질문 속 원인도 포함한다."""
+        s = self.session
+        stated = C.classify_resident(f"{s.symptom or ''} {s.cause_detail or ''}")
+        if answered_check and last_q and self._rule_intent(user_text) == "affirmative":
+            stated |= C.classify_resident(last_q)
+        return stated
 
     def _decide_and_advise(self, user_text: str, clean_cause: str, lead: str = "") -> str:
         """4단계: 기준표 규칙으로 비용 부담을 판정하고 안내한다.
@@ -757,8 +767,10 @@ class DialogueOrchestrator:
         if self.session.liability_verdict == "TENANT_PAY":
             # 거주자 부담이 명확한 사안은 무분별한 방문 점검 접수 대신 고객이 납득하고 직접 처리하도록 안내한다
             self.session.visit_offered = False
-            if self.session.claims_since_move_in and not is_recent(self.session.move_in_date):
-                move_in = self.session.move_in_date or "확인된 입주일"
+            # 입주일을 모르는 세대(DB 미등록)에는 '입주한 지 오래됐다'고 단정하지 않는다
+            if (self.session.claims_since_move_in and self.session.move_in_date
+                    and not is_recent(self.session.move_in_date)):
+                move_in = self.session.move_in_date
                 fact_guidance = (
                     f"고객이 입주할 때부터 그랬다고 주장하나, 확인된 입주일({move_in})로부터 시간이 오래 경과하여 "
                     f"아쉽지만 입주 초기 하자로 인정해 드리기는 어렵고, {explanation} 점을 공감하며 차분히 납득시켜 드릴 것. "
@@ -987,6 +999,11 @@ class DialogueOrchestrator:
     def _issue_ticket(self, lead: str = "") -> str:
         """[도구 API 호출] 접수 등록: 관리자 웹에 민원 등록 + 업체 자동 배정.
         방문 일정은 관리자가 민원 상세에서 업체와 조율한 뒤 거주자에게 일정 선택 문자를 보낸다."""
+        if self.session.ticket_id:  # 이미 접수함: 같은 통화에서 민원을 두 번 등록하지 않는다
+            self.state = DialogueState.TICKET_ISSUED
+            reply = f"{lead}이미 접수되었습니다. 담당 직원이 업체와 방문 일정을 조율한 뒤 가능한 날짜를 문자로 보내드릴게요."
+            self._record_history("Assistant", reply)
+            return reply
         res = create_ticket(self.session.model_dump())
         self.session.ticket_id = res["ticket_id"]
         self.session.complaint_id = res.get("complaint_id")

@@ -9,6 +9,7 @@ import { APARTMENTS } from "../mock-data";
 import { formatPhone, isValidPhone, nameProblem, normalizeDongHo, normalizeName } from "../normalize";
 import { getRepositories } from "../repositories";
 import { createComplaint, ServiceError } from "../services/complaint-service";
+import { withLock } from "../services/lock";
 import type { DefectType, Urgency } from "../types";
 import {
   ACCEPTABLE_VERDICTS,
@@ -170,7 +171,12 @@ export function recordDecision(s: CallSession, d: PolicyDecision) {
 
 // ── 도구 3: 접수 ───────────────────────────────
 
+/** 같은 통화에서 접수 요청이 동시에 두 번 와도 민원은 한 건만 만든다 (두 번째는 '이미 접수' 응답) */
 export async function submitIntake(s: CallSession) {
+  return withLock(`call:${s.id}`, () => submitIntakeUnlocked(s));
+}
+
+async function submitIntakeUnlocked(s: CallSession) {
   if (s.submitted) return { ok: false as const, error: `이미 접수되었습니다. 접수번호 ${s.submitted.receiptNo}` };
   if (!s.decision) return { ok: false as const, error: "비용부담 판정이 아직 없습니다. 먼저 판정하세요." };
   if (!ACCEPTABLE_VERDICTS.includes(s.decision.verdict))

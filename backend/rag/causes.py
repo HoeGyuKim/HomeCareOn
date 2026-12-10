@@ -24,6 +24,9 @@ MALFUNCTION = "작동불량"  # 원인은 모르고 작동만 안 됨
 # 판정할 때 먼저 보는 순서: 구체적인 원인일수록 앞
 PRIORITY = [DISASTER, DAMAGE, FREEZE, LOST, OLD, LEAK, CLOG, CONSUMABLE, STAIN, CONDENSATION, WEAR, MALFUNCTION]
 CARELESS = {DAMAGE, FREEZE, LOST}
+# 부정 표현("~ 적 없어요", "~ 때문은 아니고")이면 원인에서 빼는 범주.
+# 천재지변·노후도 부정되면 빼야 SH 부담으로 잘못 판정되지 않는다
+NEGATABLE = CARELESS | {DISASTER, OLD}
 
 # 거주자 발화 → 원인 범주
 RESIDENT_PATTERNS: dict[str, re.Pattern] = {
@@ -55,7 +58,8 @@ RESIDENT_PATTERNS: dict[str, re.Pattern] = {
 NEGATION_AFTER = re.compile(
     r"(?:[^.,!?]{0,12}?\s?(?:적|일|건|거|것)\s*(?:은|는|이|가|도|이나)?\s*|"
     r"(?:(?:이나|나|또는|랑|이랑|및|,)\s*[가-힣\s]{1,10}?)?(?:은|는|이|가|도|이나)?\s*)"
-    r"(?:전혀\s*)?(?:없|아니|안\s?했)|\S{0,3}지\s?않"
+    r"(?:전혀\s*)?(?:없|아니|안\s?했)|\S{0,3}지\s?않|"
+    r"\S{0,3}\s?(?:때문|탓)\S{0,2}\s*(?:은|는|이|가|도)?\s*(?:아니|아닌)"  # '태풍 때문은 아니고'
 )
 NEGATION_BEFORE = re.compile(r"(안|않|없|전혀)\s?$")
 
@@ -89,13 +93,13 @@ def _negated(text: str, start: int, end: int) -> bool:
 
 
 def classify_resident(text: str) -> set[str]:
-    """거주자 발화에서 원인 범주를 뽑는다. 부정된 부주의("충격 준 적 없어요")는 뺀다."""
+    """거주자 발화에서 원인 범주를 뽑는다. 부정된 부주의·천재지변·노후("충격 준 적 없어요", "태풍 때문은 아니고")는 뺀다."""
     if not text:
         return set()
     found = set()
     for cat, pat in RESIDENT_PATTERNS.items():
         for m in pat.finditer(text):
-            if cat in CARELESS and _negated(text, m.start(), m.end()):
+            if cat in NEGATABLE and _negated(text, m.start(), m.end()):
                 continue
             found.add(cat)
             break

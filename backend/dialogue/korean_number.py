@@ -81,6 +81,39 @@ def danji_of(building: Optional[str]) -> Optional[Tuple[int, int]]:
     return (n // 100, n % 100) if 100 <= n <= 999 else None
 
 
+K_NUM = "영공일이삼사오육칠팔구십백천"
+# STT가 띄어 쓴 수사 ("백 삼 동 천 이백 사 호") → 붙여 쓰기 ("백삼 동 천이백사 호")
+_SPACED_NUM = re.compile(rf"(?<![가-힣])((?:[{K_NUM}]+\s+)+[{K_NUM}]+)(?=\s*[동호](?![가-힣])|\s*[동호](?:이|은|는|에|요|이요|이고|이에요|입니다|인데))")
+# 한글 수사 + 동/호. 앞뒤가 다른 한글이면 단어의 일부('이동훈', '사호선')이므로 제외한다 (조사는 허용)
+_PARTICLE = r"(?:이|은|는|에|요|이요|이고|고|이에요|예요|입니다|인데|이라|라)"
+# 앞은 한글이 아니거나 '단지'·'동' 바로 뒤('삼단지 이동', '백삼동천이백사호')
+_K_START = r"(?:(?<![가-힣])|(?<=지)|(?<=동))"
+K_DONG = re.compile(rf"{_K_START}([{K_NUM}]+)\s*동(?:(?![가-힣])|(?={_PARTICLE})|(?=[{K_NUM}]+\s*호))")
+K_HO = re.compile(rf"{_K_START}([{K_NUM}]+)\s*호(?:(?![가-힣])|(?={_PARTICLE}))")
+
+
+# 한 글자 수사 동·호('이동', '사호')를 인정할 다른 단서
+_HO_HINT = rf"\d\s*호|호(?:(?![가-힣])|(?={_PARTICLE}))|단지"
+_DONG_HINT = rf"\d\s*동|동(?:(?![가-힣])|(?={_PARTICLE}))|단지"
+
+
+def _join_spaced_numerals(text: str) -> str:
+    return _SPACED_NUM.sub(lambda m: re.sub(r"\s+", "", m.group(1)), text)
+
+
+def _k_match(pattern: re.Pattern, text: str, hint: str) -> Optional[str]:
+    """한글 수사 동/호 토큰. 여러 글자 수사('백삼')를 먼저 쓴다. 한 글자 수사('이동', '사호')는 일상어와 겹치므로
+    같은 발화에 다른 단서(hint: 호수·동·단지)가 있거나, 발화 전체가 '이동이요'처럼 그 답 하나일 때만 인정한다."""
+    toks = [m.group(1) for m in pattern.finditer(text)]
+    multi = next((t for t in toks if len(t) > 1), None)
+    if multi:
+        return multi
+    for tok in toks:
+        if re.search(hint, text) or re.fullmatch(rf"\s*{tok}\s*[동호]{_PARTICLE}?\s*[.!?~]?\s*", text):
+            return tok
+    return None
+
+
 def is_short_dong(text: str) -> bool:
     """'1동', '24동'처럼 단지 없이 짧게 말한 동인지. 이때는 몇 단지인지 몰라 정확한 동을 다시 확인해야 한다."""
     if re.search(r"단지", text):
@@ -88,9 +121,9 @@ def is_short_dong(text: str) -> bool:
     m = re.search(r"(\d+)\s*동", text)
     if m:
         return int(m.group(1)) < 100
-    k = re.search(r"([영공일이삼사오육칠팔구십백천]+)\s*동", text)
-    if k:
-        n = parse_korean_number(k.group(1))
+    tok = _k_match(K_DONG, _join_spaced_numerals(text), _HO_HINT)
+    if tok:
+        n = parse_korean_number(tok)
         return n is not None and n < 100
     return False
 
@@ -108,6 +141,7 @@ def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
         text,
     )
     norm = re.sub(r"(\d+)0\s*이\s*로", lambda m: f"{m.group(1)}1호", norm)
+    norm = _join_spaced_numerals(norm)
 
     danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', norm)
     danji = _number(danji_match.group(1)) if danji_match else None
@@ -121,16 +155,16 @@ def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
 
     # 2. 한글 수사 형태 탐색 (예: 백삼 동, 천이백사 호 / 일공삼 동)
     if dong_num is None:
-        k_dong_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*동', norm)
-        if k_dong_match:
-            dong_num = parse_korean_number(k_dong_match.group(1))
+        tok = _k_match(K_DONG, norm, _HO_HINT)
+        if tok:
+            dong_num = parse_korean_number(tok)
 
     dong = f"{full_dong_number(dong_num, danji)}동" if dong_num else None
 
     if not ho:
-        k_ho_match = re.search(r'([영공일이삼사오육칠팔구십백천]+)\s*호', norm)
-        if k_ho_match:
-            val = parse_korean_number(k_ho_match.group(1))
+        tok = _k_match(K_HO, norm, _DONG_HINT)
+        if tok:
+            val = parse_korean_number(tok)
             if val is not None:
                 ho = f"{val}호"
 
@@ -233,7 +267,8 @@ def similar_korean_name(spoken: str, db_name: str) -> bool:
     """STT 음운 오인식('이영희' -> '이형이', '이영이')을 허용하는 한글 자모 유사도 비교."""
     if not spoken or not db_name:
         return False
-    if spoken in db_name or db_name in spoken:
+    # 이름 일부('길동')만으로는 본인 확인이 되지 않게 한다. 뒤에 조사가 붙은 경우('홍길동입')만 허용
+    if spoken == db_name or (len(db_name) >= 2 and spoken.startswith(db_name)):
         return True
     if len(spoken) != len(db_name) or spoken[0] != db_name[0]:
         return False
