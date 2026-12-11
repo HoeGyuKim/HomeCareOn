@@ -165,7 +165,7 @@ def _basis(item: Item) -> str:
 
 def decide_liability(item: Item, cause_text: str = "", symptom_text: str = "",
                      move_in_date: str | date | None = None, today: date | None = None) -> Decision:
-    cats = C.classify_resident(cause_text) | C.classify_resident(symptom_text)
+    cats = C.classify_resident(f"{symptom_text} / {cause_text}".strip(" /"))
     ordered = [c for c in C.PRIORITY if c in cats]
     recent = is_recent(move_in_date, today)
     # 입주일을 모르면(세대 DB 미등록 등) '입주후 1개월내' 단서를 맞다/아니다로 정할 수 없다

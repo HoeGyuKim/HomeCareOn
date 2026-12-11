@@ -29,6 +29,7 @@ _STT_TYPO_MAP = (
     (re.compile(r"공동\s?형관"), "공동현관"),
     (re.compile(r"우편한"), "우편함"),
     (re.compile(r"전들"), "전등"),
+    (re.compile(r"(욕실|화장실|거실|안방|작은\s?방)[,\s]+찬장"), r"\1 천장"),
     (re.compile(r"미다\s?지문"), "미닫이문"),
     (re.compile(r"문착"), "문짝"),
     (re.compile(r"렌즈\s?후드"), "렌지후드"),

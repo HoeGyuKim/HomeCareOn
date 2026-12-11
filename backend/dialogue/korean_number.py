@@ -114,8 +114,23 @@ def _k_match(pattern: re.Pattern, text: str, hint: str) -> Optional[str]:
     return None
 
 
+def _normalize_stt_dong_ho(text: str) -> str:
+    """STT 흔한 동·호수 오인식 보정 ('100일동'→'101동', '400이동'→'402동', '400기동'→'401동', '1500이로'→'1501호', '10105호'→'1105호')."""
+    norm = re.sub(
+        r"(\d+)0\s*([일이삼사오육칠팔구])\s*동",
+        lambda m: f"{m.group(1)}{DIGIT_MAP[m.group(2)]}동",
+        text,
+    )
+    norm = re.sub(r"(\d+)0\s*기\s*동", lambda m: f"{m.group(1)}1동", norm)
+    norm = re.sub(r"(\d+)0\s*이\s*로", lambda m: f"{m.group(1)}1호", norm)
+    norm = re.sub(r"(?<!\d)([1-9])0([1-9]\d{2})\s*호", r"\1\2호", norm)
+    norm = re.sub(r"(?<!\d)([1-9]\d)0(0[1-9])\s*호", r"\1\2호", norm)
+    return norm
+
+
 def is_short_dong(text: str) -> bool:
     """'1동', '24동'처럼 단지 없이 짧게 말한 동인지. 이때는 몇 단지인지 몰라 정확한 동을 다시 확인해야 한다."""
+    text = _normalize_stt_dong_ho(text)
     if re.search(r"단지", text):
         return False
     m = re.search(r"(\d+)\s*동", text)
@@ -134,13 +149,7 @@ def extract_dong_ho(text: str) -> Tuple[Optional[str], Optional[str]]:
     반환값: ("103동", "1204호") 형태의 튜플. 동은 단지 규칙(full_dong_number)을 적용한 3자리 번호.
     단지 없이 짧게 말한 동은 1단지로 추정하므로, 대화 엔진이 is_short_dong()으로 확인 질문을 한다.
     """
-    # 0. STT 흔한 동·호수 오인식 보정 ('100일동' -> '101동', '1500이로' -> '1501호')
-    norm = re.sub(
-        r"(\d+)0\s*([일이삼사오육칠팔구])\s*동",
-        lambda m: f"{m.group(1)}{DIGIT_MAP[m.group(2)]}동",
-        text,
-    )
-    norm = re.sub(r"(\d+)0\s*이\s*로", lambda m: f"{m.group(1)}1호", norm)
+    norm = _normalize_stt_dong_ho(text)
     norm = _join_spaced_numerals(norm)
 
     danji_match = re.search(r'(\d+|[영공일이삼사오육칠팔구십]+)\s*단지', norm)

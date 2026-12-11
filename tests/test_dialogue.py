@@ -718,3 +718,62 @@ def test_probe_cause_regrounds_facility_on_specific_spot():
     orc.session.facility_candidates = [{"id": "1-4-29", "score": 8.0}]
     orc.handle_utterance("어제부터 욕실 천장에서 물이 뚝뚝 떨어져")
     assert orc.session.facility_item_id == "1-4-04"
+
+
+def test_parallel_negation_dongpana_shock_is_sh_repair():
+    orc, _ = talk(
+        "신기목련 101동 205호 사는 조현우입니다",
+        "보일러가 돌아가는 소리는 나는데 난방이 전혀 안 돼요",
+        "최근에 동판아 외부 충격은 없었어요. 갑자기 안 따뜻해져요",
+    )
+    assert orc.session.liability_verdict == "SH_REPAIR"
+
+
+def test_phonetic_sh_and_epyeonhan_apartments():
+    orc1, _ = talk("이 편한 세상 101동 1502호 사는 황서윤입니다")
+    assert orc1.session.apartment_name == "e편한세상(보문4)"
+    assert orc1.state == DialogueState.ASK_FACILITY
+
+    orc2, _ = talk("상도 SH 빌 101동 401호 사는 임채원입니다")
+    assert orc2.session.apartment_name == "상도SH-ville"
+    assert orc2.state == DialogueState.ASK_FACILITY
+
+
+def test_stt_dong_ho_400idong_and_10105ho():
+    from backend.dialogue.korean_number import extract_dong_ho, is_short_dong
+    assert not is_short_dong("400이동, 102호입니다")
+    assert extract_dong_ho("400이동, 10105호") == ("402동", "1105호")
+
+
+def test_danji_reask_does_not_overwrite_resident_name():
+    orc, _ = talk("102동 603호 사는 송지아입니다", "녹천역 두산 위배입니다")
+    assert orc.session.resident_name == "송지아"
+    assert orc.state == DialogueState.ASK_FACILITY
+
+
+def test_context_stt_yoksil_chanjang_maps_to_ceiling():
+    orc, _ = talk("성산 아파트 102동 502호 사는 이서연입니다", "욕실, 찬장에서 물이 뚝뚝 떨어져요")
+    assert orc.session.facility_item_id == "1-4-04"
+
+
+def test_normal_use_glass_break_is_site_check():
+    orc, _ = talk(
+        "한빛센트럴 101동 1103호 권승민입니다",
+        "거실 유리창이 깨졌어요",
+        "따로 이유는 없었던 것 같아. 그냥 크게 충격을 주지 않았고 창문을 열었는데 창문이 깨졌어",
+    )
+    assert orc.session.liability_verdict == "SITE_CHECK"
+    assert orc.session.visit_offered is True
+
+
+def test_protest_aninde_does_not_close_as_understood():
+    orc, _ = talk(
+        "한빛센트럴 101동 1103호 권승민입니다",
+        "거실 유리창이 깨졌어요",
+        "제가 물건 옮기다가 부딪혀서 깨졌어요",
+    )
+    assert orc.state == DialogueState.ADVISE_COST
+    assert orc.session.visit_offered is False
+    reply = orc.handle_utterance("이게 내가 무리를 줘서 연것도 아닌데 깨졌다니까?")
+    assert "이해해 주셔서 감사합니다" not in reply
+    assert orc.state == DialogueState.ADVISE_COST

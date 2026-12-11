@@ -127,47 +127,71 @@ def _jamo_seq(s: str) -> List[int]:
     return out
 
 
+_APT_KOR_DIGIT = {"일": "1", "이": "2", "삼": "3", "사": "4", "오": "5", "육": "6", "칠": "7", "팔": "8", "구": "9"}
+
+
+def _norm_apt_phonetic(s: str) -> str:
+    """단지명 영문/한글·숫자·공백 변형 정규화 ('e편한세상'↔'이편한세상', 'SH-ville'↔'에스에이치빌', '오단지'↔'5단지')."""
+    x = re.sub(r"\s+", "", s or "")
+    x = re.sub(r"(?<![A-Za-z])[eE](?=[가-힣])", "이", x)
+    x = re.sub(r"SH", "에스에이치", x, flags=re.IGNORECASE)
+    x = re.sub(r"-?ville", "빌", x, flags=re.IGNORECASE)
+    x = re.sub(r"([일이삼사오육칠팔구])(?=단지)", lambda m: _APT_KOR_DIGIT[m.group(1)], x)
+    return x
+
+
 def find_apartment(text: str) -> Optional[str]:
     """거주자 말에서 등록 단지명을 찾는다.
     - '발산지구2단지'처럼 '(임대)' 등 괄호 부가표기를 빼고 말해도 '발산지구2단지(임대)'로 매칭
-    - '한밑센트럴'처럼 STT 음운 오인식도 자모 유사도(>= 0.85)로 '한빛센트럴'로 보정
+    - '이 편한 세상', '상도 SH 빌', '한밑센트럴', '하게 오단지' 같은 음운/띄어쓰기 오인식 보정
     """
     t = re.sub(r"\s+", "", text or "")
+    t_norm = _norm_apt_phonetic(text or "")
     if not t:
         return None
 
-    candidates: List[tuple[str, str]] = []
+    candidates: List[tuple[str, str, str]] = []
     for n in apartment_names():
         full = re.sub(r"\s+", "", n)
         base = re.sub(r"\([^)]*\)", "", full)
         if full:
-            candidates.append((full, n))
+            candidates.append((full, _norm_apt_phonetic(full), n))
         if base and base != full:
-            candidates.append((base, n))
+            candidates.append((base, _norm_apt_phonetic(base), n))
     candidates.sort(key=lambda x: len(x[0]), reverse=True)
 
-    for key, canonical in candidates:
+    for key, key_norm, canonical in candidates:
         if len(key) <= 2:
             if re.search(rf"(?<![가-힣]){re.escape(key)}(?:\s*(?:아파트|단지|\d)|에|에서|이|야|요|입니다|이에요|예요|$)", text or ""):
                 return canonical
-        elif key in t:
+        elif key in t or (key_norm and len(key_norm) >= 3 and key_norm in t_norm):
             return canonical
 
-    # STT 음운 오인식 보정: 4글자 이상 단지명과 자모 유사도 >= 0.85 매칭
-    tokens = re.findall(r"[가-힣0-9A-Za-z]{4,}", text or "")
+    # STT 음운 오인식 보정: 1~3어절 조합 창과 자모 유사도 매칭
+    words = [re.sub(r"(입니다|이에요|예요|이요|이야|야|요)$", "", w) for w in re.findall(r"[가-힣0-9A-Za-z-]+", text or "")]
+    windows: List[str] = []
+    for i in range(len(words)):
+        for span in (1, 2, 3):
+            if i + span <= len(words):
+                w = _norm_apt_phonetic("".join(words[i:i + span]))
+                if len(w) >= 4:
+                    windows.append(w)
+
     best_name: Optional[str] = None
     best_score = 0.0
-    for tok in tokens:
+    for tok in windows:
         jt = _jamo_seq(tok)
-        for key, canonical in candidates:
-            if len(key) < 4 or abs(len(tok) - len(key)) > 1:
+        for key, key_norm, canonical in candidates:
+            target = key_norm or key
+            if len(target) < 4 or abs(len(tok) - len(target)) > 1:
                 continue
-            jk = _jamo_seq(key)
+            jk = _jamo_seq(target)
             if abs(len(jt) - len(jk)) > 3:
                 continue
             matches = sum(1 for a, b in zip(jt, jk) if a == b)
             score = matches / max(len(jt), len(jk))
-            if score >= 0.85 and score > best_score:
+            thresh = 0.80 if len(target) >= 5 else 0.85
+            if score >= thresh and score > best_score:
                 best_score = score
                 best_name = canonical
     return best_name

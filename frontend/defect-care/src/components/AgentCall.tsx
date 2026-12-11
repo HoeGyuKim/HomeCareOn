@@ -94,6 +94,26 @@ function cleanTextForSpeech(text: string): string {
     .trim();
 }
 
+/** 문장 단위 분할 (첫 문장 즉시 재생 + 뒷문장 백그라운드 선로딩으로 첫 응답 지연 단축) */
+function splitSpeechSentences(text: string): string[] {
+  const parts = text
+    .split(/(?<=[.!?])\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 1) return parts;
+  const merged: string[] = [];
+  for (const part of parts) {
+    if (merged.length > 0 && merged[merged.length - 1].length < 10) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
+    } else if (part.length < 8 && merged.length > 0) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
+}
+
 // STT 녹음: 말한 뒤 이만큼 조용하면 끝난 것으로 보고 자동 전송 / 말이 없으면 취소 / 한 번에 최대 녹음 시간
 const SILENCE_MS = 1100;
 const NO_SPEECH_MS = 8000;
@@ -131,6 +151,7 @@ export default function AgentCall() {
   const vadTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const submitRef = useRef(true);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speakGenRef = useRef(0);
   const lastSpokenIndexRef = useRef<number>(-1);
 
   const started = useRef(false);
@@ -155,9 +176,10 @@ export default function AgentCall() {
     };
   }, [phoneMode, ended]);
 
-  /** TTS: 한국어 신경망 보이스로만 낭독. 재생에 실패해도 브라우저 내장(일반) 음성으로 바꾸지 않고 안내만 한다 */
+  /** TTS: 한국어 신경망 보이스로만 낭독. 문장 단위 선로딩으로 첫 소리 응답 속도를 높인다 */
   const speak = (text: string, overrideVoice?: "ko-KR-InJoonNeural" | "ko-KR-SunHiNeural") => {
     if (!ttsEnabled) return;
+    const gen = ++speakGenRef.current;
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
       currentAudioRef.current = null;
@@ -166,6 +188,7 @@ export default function AgentCall() {
     if (!cleaned) return;
 
     const afterSpeech = () => {
+      if (speakGenRef.current !== gen) return;
       setIsSpeaking(false);
       currentAudioRef.current = null;
       // 전화 통화 모드: AI 안내가 끝나면 바로 거주자 마이크를 연다 (진짜 전화처럼)
@@ -173,22 +196,50 @@ export default function AgentCall() {
     };
 
     const voice = overrideVoice ?? ttsVoice;
-    const audio = new Audio(
-      `/api/tts?text=${encodeURIComponent(cleaned)}&voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent("+10%")}`,
-    );
-    currentAudioRef.current = audio;
-    setIsSpeaking(true);
-    audio.onended = afterSpeech;
-    audio.onerror = () => {
-      setError("신경망 음성 안내를 불러오지 못했습니다. 화면의 글로 확인해 주세요.");
-      afterSpeech();
-    };
-    audio.play().catch(() => {
-      // 브라우저가 소리 자동 재생을 막은 경우 (화면을 아직 한 번도 누르지 않았을 때 등)
-      setIsSpeaking(false);
-      currentAudioRef.current = null;
-      setError("브라우저가 소리 자동 재생을 막았습니다. 화면을 한 번 누른 뒤 다시 시도해 주세요.");
+    const chunks = splitSpeechSentences(cleaned);
+    const ttsUrl = (chunk: string) =>
+      `/api/tts?text=${encodeURIComponent(chunk)}&voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent("+12%")}`;
+
+    const audios = chunks.map((chunk, idx) => {
+      const a = new Audio(ttsUrl(chunk));
+      a.preload = idx <= 1 ? "auto" : "metadata";
+      return a;
     });
+
+    const playAt = (idx: number) => {
+      if (speakGenRef.current !== gen) return;
+      const audio = audios[idx];
+      if (!audio) {
+        afterSpeech();
+        return;
+      }
+      // 현재 문장이 재생되는 동안 다음 다음 문장까지 미리 버퍼링
+      if (audios[idx + 1]) audios[idx + 1].preload = "auto";
+      currentAudioRef.current = audio;
+      setIsSpeaking(true);
+      audio.onended = () => {
+        if (speakGenRef.current !== gen) return;
+        if (idx + 1 < audios.length) {
+          playAt(idx + 1);
+        } else {
+          afterSpeech();
+        }
+      };
+      audio.onerror = () => {
+        if (speakGenRef.current !== gen) return;
+        setError("신경망 음성 안내를 불러오지 못했습니다. 화면의 글로 확인해 주세요.");
+        afterSpeech();
+      };
+      audio.play().catch(() => {
+        if (speakGenRef.current !== gen) return;
+        // 브라우저가 소리 자동 재생을 막은 경우 (화면을 아직 한 번도 누르지 않았을 때 등)
+        setIsSpeaking(false);
+        currentAudioRef.current = null;
+        setError("브라우저가 소리 자동 재생을 막았습니다. 화면을 한 번 누른 뒤 다시 시도해 주세요.");
+      });
+    };
+
+    playAt(0);
   };
 
   /** AI 상담원의 새 답변이 오면 자동으로 TTS 낭독 */
@@ -230,6 +281,7 @@ export default function AgentCall() {
   }, []);
 
   const stopAllAudio = () => {
+    speakGenRef.current += 1;
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
       currentAudioRef.current = null;

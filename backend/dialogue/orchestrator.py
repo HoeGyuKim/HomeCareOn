@@ -265,14 +265,16 @@ class DialogueOrchestrator:
             self.session.unit = ho
             if checking == "confirm" and not dong:
                 s.dong_check = "confirm"  # 호수를 고쳐 말하면 고친 동·호수로 다시 확인
-        if name:
+
+        asking_danji_only = bool(s.building and s.unit and s.resident_name and not s.apartment_name and not checking)
+        if name and not (asking_danji_only and not dong and not ho):
             self.session.resident_name = name
         apt = apt_in_text
         if not apt and danji_no:
             apt = f"{danji_no}단지"
-        if not apt and s.building and s.unit and s.resident_name and not s.apartment_name and not checking and not dong and not ho and not name and intent == "unknown":
-            if re.search(r"[가-힣]{2,}", user_text) and len(user_text.strip()) <= 15:
-                cand = re.sub(r"(입니다|이에요|예요|이요|이야|야|요)$", "", user_text.strip()).strip()
+        if not apt and asking_danji_only and not dong and not ho and intent == "unknown":
+            if re.search(r"[가-힣]{2,}", user_text) and len(user_text.strip()) <= 25:
+                cand = re.sub(r"(입니다|이에요|예요|이요|이야|야|요|\.)+$", "", user_text.strip()).strip()
                 if len(cand) >= 2:
                     apt = cand
         if apt:
@@ -944,13 +946,15 @@ class DialogueOrchestrator:
         intent = self._rule_intent(user_text) if kind is None else "unknown"
         if intent == "unknown" and kind is None:
             intent = nlu_result.get("intent", "unknown")
-        is_negative = intent == "negative"
-        is_affirmative = intent == "affirmative"
+        is_protest = bool(re.search(r"(?:아닌데|안\s*했|없는데|억울|말이\s*안|왜\s*제가|왜\s*거주자|다니까|라니까)", user_text))
+        is_negative = intent == "negative" and not is_protest
+        is_affirmative = intent == "affirmative" and not is_protest
 
         wants_visit = any(k in user_text for k in ("방문", "접수", "기사", "점검", "신청"))
         acknowledged_tenant_pay = (
             not self.session.visit_offered
             and not wants_visit
+            and not is_protest
             and (is_affirmative or any(k in user_text for k in ("알겠", "이해했", "이해됐", "납득")))
         )
         if acknowledged_tenant_pay:

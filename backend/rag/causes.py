@@ -54,10 +54,10 @@ RESIDENT_PATTERNS: dict[str, re.Pattern] = {
     ),
 }
 
-# 부주의를 부정하는 말: "충격 준 적 없어요", "떨어뜨린 건 아니고", "파손은 없어", "동파나 충격은 없었어"
+# 부주의를 부정하는 말: "충격 준 적 없어요", "떨어뜨린 건 아니고", "파손은 없어", "동파나 충격은 없었어", "동판아 외부 충격은 없었어요"
 NEGATION_AFTER = re.compile(
-    r"(?:[^.,!?]{0,12}?\s?(?:적|일|건|거|것)\s*(?:은|는|이|가|도|이나)?\s*|"
-    r"(?:(?:이나|나|또는|랑|이랑|및|,)\s*[가-힣\s]{1,10}?)?(?:은|는|이|가|도|이나)?\s*)"
+    r"(?:[^.,!?있]{0,12}?\s?(?:적|일|건|거|것)\s*(?:은|는|이|가|도|이나)?\s*|"
+    r"(?:(?:이나|나|또는|랑|이랑|및|,|\s)\s*[가-힣\s]{1,12}?)?(?:은|는|이|가|도|이나)?\s*)"
     r"(?:전혀\s*)?(?:없|아니|안\s?했)|\S{0,3}지\s?않|"
     r"\S{0,3}\s?(?:때문|탓)\S{0,2}\s*(?:은|는|이|가|도)?\s*(?:아니|아닌)"  # '태풍 때문은 아니고'
 )
@@ -89,7 +89,11 @@ CARELESS_MALFUNCTION = re.compile(r"부주의|사용상|관리소홀")
 
 
 def _negated(text: str, start: int, end: int) -> bool:
-    return bool(NEGATION_AFTER.match(text[end:end + 20]) or NEGATION_BEFORE.search(text[max(0, start - 4):start]))
+    after = text[end:end + 28]
+    m = NEGATION_AFTER.match(after)
+    if m and "있" not in after[:m.start()] and "있" not in m.group(0):
+        return True
+    return bool(NEGATION_BEFORE.search(text[max(0, start - 4):start]))
 
 
 def classify_resident(text: str) -> set[str]:
@@ -118,6 +122,19 @@ def classify_resident(text: str) -> set[str]:
     # "오래돼서 저절로 깨졌어요": 본인이 했다는 말이 없으면 자연적 손상으로 본다
     if DAMAGE in found and OLD in found and not re.search(
         r"제가|실수|애가|아이가|애들이|떨어뜨|떨궈|부딪|세게\s?쳤|쳐서|던져|던졌|찢었|부쉈|깨뜨", text
+    ):
+        found.discard(DAMAGE)
+    # "충격을 주지 않았고 그냥 창문을 열었는데 깨졌어": 본인 과실 언급 없이 정상 사용·무충격을 주장하면 현장 점검(SITE_CHECK)으로 넘긴다
+    if (
+        DAMAGE in found
+        and not re.search(
+            r"실수|애가|아이가|애들이|떨어뜨|떨궈|부딪|세게\s?(?:쳤|닫|열|당|잡)|쳐서|던져|던졌|찢었|부쉈|깨뜨|발로|망치|건들|건드렸",
+            text,
+        )
+        and re.search(
+            r"충격\S{0,4}\s*(?:없|안|주지\s*않)|이유\S{0,3}\s*(?:없|모르)|그냥\s*(?:열|닫|쓰|사용|있)|평소처럼|자연스럽|무리\S{0,4}\s*(?:주지\s*않|안|없|아닌)",
+            text,
+        )
     ):
         found.discard(DAMAGE)
     return found
