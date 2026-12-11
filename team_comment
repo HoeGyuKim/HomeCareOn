@@ -189,3 +189,27 @@
     - 테스트: tests/test_fixes.py 34건 추가, pytest 158건 전체 통과 / 웹은 tsc·eslint 통과 + 개발 서버에서 일정·상태 시나리오 11개 직접 확인
     - 참고: 중복 방지 잠금은 서버 1대 기준
     - 그리고 아직 남은 과제: 관리자 웹 로그인 없음(누구나 민원 목록·개인정보 조회 가능)
+
+-----------------------------------------------------------------------------------------------------------------------
+26.12.11 : comment (권승민 -> 팀원 전체)
+    1. 최근 main 반영 사항 (커밋 40a3084 및 문서 업데이트):
+       - Groq Whisper(`whisper-large-v3-turbo`) 선택 연동: 루트 `.env`에 `GROQ_API_KEY`를 넣으면 Groq STT를 우선 사용해 인식 속도가 크게 빨라지고, 키가 없거나 오류/한도 초과 시 로컬 `faster-whisper`로 자동 폴백됨
+       - TTS 응답 체감 속도 개선: 프론트엔드(`AgentCall.tsx`) 문장 단위 분할 재생 + 사전 페치, 서버 사전 캐싱 멘트 확장 및 기본 재생 속도 `+12%` 적용
+       - STT/대화 보정: 단지명·동·호수 자모 유사도 및 오인식(`400이동`→`402동`, `찬장`→`천장` 등) 보정, 부정 표현/비충격 유리 파손(`SITE_CHECK` 점검 후 확인) 분류 개선, 항의 발화 오종료 방지 (`pytest` 170건 전체 통과)
+
+    2. 각자 PC에서 외부(모바일/사내 체험) HTTPS 주소 여는 방법 (Cloudflare Quick Tunnel):
+       * 브라우저 마이크(STT)는 HTTPS 환경이 필요해서, 각자 사내나 모바일로 시연·테스트할 때 아래 순서로 임시 HTTPS 주소를 열어 공유하면 됩니다.
+       [Step 1] cloudflared 최초 1회 설치
+         - Windows(PowerShell): winget install --id Cloudflare.cloudflared
+         - macOS: brew install cloudflared
+       [Step 2] 로컬 백엔드(:8100) & 프론트엔드(:3000) 실행
+         - 기본 실행: .venv\Scripts\python run.py
+         - (모바일 시연 시 권장: 프로덕션 빌드로 실행하면 첫 로딩이 훨씬 빠름)
+           터미널 1: .venv\Scripts\python -m uvicorn backend.server:app --port 8100
+           터미널 2: cd frontend\defect-care && npm run build && npm run start
+       [Step 3] 새 터미널에서 Cloudflare Quick Tunnel 실행
+         - cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate
+       [Step 4] 터미널 박스에 출력되는 https://<랜덤>.trycloudflare.com 주소를 복사해 모바일/사내 브라우저로 공유!
+       * 참고 사항:
+         - 루트 `.env`(`GEMINI_API_KEY`, 선택 `GROQ_API_KEY`)는 `.gitignore` 대상이라 커밋되지 않으니 각자 로컬 `.env`에 본인 키를 넣어서 사용하면 됩니다. (Groq 키가 없어도 로컬 faster-whisper로 정상 동작)
+         - 임시 Quick Tunnel 주소는 몇 시간 뒤 만료되거나 일시적으로 429 제한이 뜰 수 있으니, 접속이 끊기면 잠시 뒤 Step 3 명령을 다시 실행해 새 주소를 발급받으면 됩니다. (다른 무료 터널인 localhost.run 등은 무료 티어 속도 제한이 심해 Cloudflare 사용 권장)

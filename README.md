@@ -28,7 +28,7 @@
 ![LLM](https://img.shields.io/badge/LLM-Gemini%203.5%20Flash--Lite-4285F4?style=flat-square&logo=google)
 ![RAG](https://img.shields.io/badge/RAG-457%20Repair%20Rules-1f7a5c?style=flat-square)
 ![Apartments](https://img.shields.io/badge/SH%20Complexes-666%20Real%20%2B%2020%20Demo-5b4fc4?style=flat-square)
-![Tests](https://img.shields.io/badge/pytest-163%20passed-2ea44f?style=flat-square)
+![Tests](https://img.shields.io/badge/pytest-170%20passed-2ea44f?style=flat-square)
 
 ---
 
@@ -58,7 +58,7 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
 
 1. **AI 전화 접수 (음성 통화)**
    - 거주자가 **단지명 · 동 · 호수 · 계약자 성함**을 순서에 상관없이 말해도 모두 확인한 뒤 불편사항을 청취합니다.
-   - `faster-whisper`(`small`, CPU `int8`, VAD 필터)로 음성을 인식하고, `edge-tts`(`InJoon` / `SunHi` 실시간 스트리밍 + 자주 쓰는 멘트 사전 캐싱)로 자연스럽게 응답합니다.
+   - `GROQ_API_KEY` 설정 시 **Groq Whisper(`whisper-large-v3-turbo`)** 를 우선 사용해 빠르게 인식하고, 미설정·오류 시 로컬 `faster-whisper`(`small`, CPU `int8`, VAD 필터)로 자동 폴백합니다. `edge-tts`(`InJoon` / `SunHi`)는 문장 분할 실시간 스트리밍·사전 페치 및 자주 쓰는 멘트 사전 캐싱으로 지연 없이 응답합니다.
 2. **수선유지 RAG 기반 비용 부담 판정 & 세밀한 경위 파악**
    - 모호한 표현("물이 새요")은 위치·범위를 되물어 좁히고, 개인 구매 물품(개인 PC·공기청정기 등)은 접수 대상이 아님을 안내하고 종료합니다.
    - **457개 수선비 기준표 항목**과 입주일·고장 경위(노후/동파/파손/소모품 미교체 등)를 대조해 **임대인(SH) / 관리비 / 점검 후 결정 / 거주자 부담**을 판정합니다.
@@ -104,7 +104,7 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
 
 | 영역 | 기술 선택 | 담당 |
 |---|---|---|
-| **대화 엔진 · 음성** | Python, FastAPI, Gemini 3.5 Flash-Lite, `faster-whisper` (`small`, CPU int8), `edge-tts` (`InJoon`/`SunHi`) | **권승민** (대화 오케스트레이터 · STT/TTS · 웹 통화 UI) |
+| **대화 엔진 · 음성** | Python, FastAPI, Gemini 3.5 Flash-Lite, Groq Whisper (`whisper-large-v3-turbo`, 선택) / `faster-whisper` (`small`, CPU int8 자동 폴백), `edge-tts` (`InJoon`/`SunHi`) | **권승민** (대화 오케스트레이터 · STT/TTS · 웹 통화 UI) |
 | **수선유지 RAG · 지식** | 한글 글자 n-gram BM25, 구어 별칭 사전, 원인/부담 규칙 엔진, 평가 테스트 | **조준혁** (기준표 구조화 · RAG 검색/판정 · 시나리오 검증) |
 | **관리자 웹 · 운영** | Next.js (App Router, TypeScript, Tailwind), Supabase / 메모리 저장소, 문자 일정 조율 | **김회규** (대시보드 · 민원/업체 관리 · 문자 링크 · DB 연동) |
 
@@ -116,9 +116,9 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
 
 - **개발 기록 & 문서**:
   - 회의록: [2026-11-16 회의록](docs/meetings/2026-11-16_meeting.md) · [2026-11-24 회의록](docs/meetings/2026-11-24_meeting.md)
-  - 팀원 간 버그 리포트 & 개선 로그: [`team_comment`](team_comment) (11/24 ~ 12/10 지속 기록)
+  - 팀원 간 버그 리포트 & 개선 로그: [`team_comment`](team_comment) (11/24 ~ 12/11 지속 기록)
 - **실제 테스트 중 발견해 해결한 대표 문제들**:
-  1. **음성 응답 지연(4~5초) 개선**: TTS `StreamingResponse` 실시간 스트리밍, 자주 쓰는 멘트 서버 시작 시 사전 캐싱, `faster-whisper` `beam_size=1` + VAD 필터 적용
+  1. **음성 응답 지연(4~5초) 개선**: `GROQ_API_KEY` 설정 시 Groq Whisper(`whisper-large-v3-turbo`) 우선 연동(미설정·오류 시 로컬 `faster-whisper` 자동 폴백), 로컬 `faster-whisper` `beam_size=1` + `cpu_threads` + VAD 필터 적용, 프론트엔드 문장 단위 TTS 분할 재생·사전 페치(`+12%`) 및 서버 시작 시 자주 쓰는 멘트 사전 캐싱 적용
   2. **TTS 발음 부자연스러움 해결**: 괄호 설명·마크다운 제거, `SH` → `에스에이치` 변환, 전화번호 한 자리씩 읽기(`010-2842-7339` → `공일공 이팔사이 칠삼삼구`), `"잠시만 확인해볼게"` 발화 시 대기 후 이어가기
   3. **한국어 STT 오인식 보정**:
      - 성함 자모 유사도 매칭(`이형이` ↔ `이영희`), 끝글자 중복(`권승민이이ㅑ` → `권승민`) 정리
@@ -126,7 +126,7 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
      - 인사말(`안녕`)·단지명 일부(`한빛`)가 계약자 성함으로 오인식되던 버그 수정
   4. **SH 실제 666개 단지 연동 & 전수 검증**:
      - 공공데이터 CSV(`서울주택도시공사_공공주택 현황`) 666개 단지 반영 과정에서 436개 단지에 `(임대)` 등 괄호가 포함된 문제 발견 → 괄호 생략 매칭 + 자모 유사도(`한밑센트럴` → `한빛센트럴`) 적용
-     - **686개 전체 단지(실제 666 + 시연 20) 전수 인식 테스트** 포함 **`pytest` 163개 테스트 전체 통과**
+     - **686개 전체 단지(실제 666 + 시연 20) 전수 인식 테스트** 포함 **`pytest` 170개 테스트 전체 통과**
 
 ---
 
@@ -139,7 +139,7 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
 ### 사내 · 동종 분야 홍보 전략
 1. **GitHub 오픈소스 공개 및 실행 가이드 완비**: `.env`에 Gemini 키가 없어도 규칙 모드로 즉시 체험 가능하도록 구성해 타 팀·관리사무소 담당자가 3분 내에 로컬 실행·검증 가능
 2. **실무 페인포인트 중심 데모 시나리오 제공**: [시연 세대](#실행-및-테스트)와 실제 통화 모드 버튼을 통해 보일러 누수·동파·개인 가전 차단·입주일 경과 민원·문자 사진 첨부까지 1회 시연으로 효용성 전달
-3. **공공데이터 + 표준 기준표 기반 재사용성 강조**: 특정 사내 DB에 종속되지 않는 오픈 스키마와 163개 자동 테스트 스위트로 유지보수 신뢰성 확보
+3. **공공데이터 + 표준 기준표 기반 재사용성 강조**: 특정 사내 DB에 종속되지 않는 오픈 스키마와 170개 자동 테스트 스위트로 유지보수 신뢰성 확보
 
 ---
 
@@ -178,6 +178,7 @@ cd frontend\defect-care; npm install; cd ..\..
 |---|---|---|
 | `GEMINI_API_KEY` | 루트 `.env` | 입력 시 Gemini 자연어 대화, 미입력 시 규칙 모드 (`.gitignore` 포함) |
 | `GEMINI_MODEL` | 루트 `.env` | 기본 `gemini-3.5-flash-lite` |
+| `GROQ_API_KEY` | 루트 `.env` | (선택) 입력 시 Groq Whisper(`whisper-large-v3-turbo`) 우선 사용, 미입력·오류 시 로컬 `faster-whisper` 자동 폴백 |
 | `WHISPER_MODEL` | 루트 `.env` | 기본 `small` (`base` 대비 한국어 동·호수 인식률 우수) |
 | `HOMECAREON_WEB_URL` | 대화 엔진 환경변수 | 기본 `http://127.0.0.1:3000` |
 | `DIALOGUE_API_URL` | `frontend/defect-care/.env.local` | 기본 `http://127.0.0.1:8100` |
@@ -186,7 +187,7 @@ cd frontend\defect-care; npm install; cd ..\..
 
 ```powershell
 .venv\Scripts\python -m pytest
-# 163 passed (RAG 판정 · 대화 상태머신 · 686개 단지 전수 인식 · API/TTS 정제)
+# 170 passed (RAG 판정 · 대화 상태머신 · 686개 단지 전수 인식 · API/TTS 정제)
 ```
 
 ### 5. 디렉토리 구조
@@ -201,7 +202,25 @@ HomeCareOn/
 ├── knowledge/               # 수선비 기준표(457항목), SH 공공주택 666개 단지(sh_apartments.json)
 ├── docs/meetings/           # 프로젝트 회의록
 ├── team_comment             # 팀원 간 테스트 피드백 및 수정 이력
-└── tests/                   # pytest 자동화 테스트 (163개)
+└── tests/                   # pytest 자동화 테스트 (170개)
 ```
+
+### 6. 외부(모바일·사내) 체험 링크 열기 (Cloudflare Quick Tunnel)
+
+별도 클라우드 서버 배포 없이 각자 PC에서 모바일·외부 체험용 HTTPS 링크(`https://*.trycloudflare.com`)를 바로 열 수 있습니다.
+
+```powershell
+# 1) 최초 1회 cloudflared 설치 (macOS는 brew install cloudflared)
+winget install --id Cloudflare.cloudflared
+
+# 2) 로컬 대화 엔진(:8100) 및 웹(:3000) 실행
+.venv\Scripts\python run.py
+
+# 3) 새 터미널에서 Cloudflare Quick Tunnel 실행 → 출력된 https://...trycloudflare.com 주소 공유
+cloudflared tunnel --url http://127.0.0.1:3000 --no-autoupdate
+```
+
+- HTTPS 주소로 열리기 때문에 모바일 브라우저에서도 마이크 권한(음성 통화 테스트)과 문자 일정 링크(`/s/[token]`)가 정상 동작합니다.
+- 임시 터널이므로 몇 시간 후 만료되거나 일시적인 `429` 제한이 발생할 수 있으며, 이 경우 잠시 후 `cloudflared` 명령을 다시 실행해 새 주소를 발급받으면 됩니다.
 
 </details>
