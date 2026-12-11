@@ -191,12 +191,22 @@ class DialogueOrchestrator:
         ho = nlu_result.get("ho")
         apt_in_text = find_apartment(user_text)
         if not apt_in_text:
+            compact_u = re.sub(r"\s+", "", user_text)
             m_apt = re.search(
                 r"([가-힣0-9]+(?:마을|센트럴|아파트|타운|파크|힐스|자이|래미안|푸르지오|캐슬|아이파크|휴먼시아|행복주택))",
-                re.sub(r"\s+", "", user_text),
+                compact_u,
             )
             if m_apt:
                 apt_in_text = m_apt.group(1)
+            else:
+                m_pref_danji = re.search(r"([가-힣]{2,})\s*(\d+|[일이삼사오육칠팔구십]+)\s*단지", user_text)
+                if m_pref_danji and m_pref_danji.group(1) not in (
+                    "나는", "내가", "저는", "제가", "여기는", "여긴", "거기는", "거긴", "저희는", "저희", "우리", "지금", "현재", "그냥",
+                ):
+                    p_num = m_pref_danji.group(2)
+                    p_danji = int(p_num) if p_num.isdigit() else parse_korean_number(p_num)
+                    if p_danji:
+                        apt_in_text = f"{m_pref_danji.group(1)}{p_danji}단지"
         name_text = user_text
         if apt_in_text:
             # 단지명이 이름("한빛" 등)으로 오인식되지 않도록 단지명 토큰(괄호 제외 표기 포함) 제거 후 이름 추출
@@ -406,10 +416,17 @@ class DialogueOrchestrator:
         if not found:
             self.session.facility_retry += 1
             if self.session.facility_retry <= 2:
-                reply = (
-                    "죄송하지만 어떤 시설물인지 잘 못 알아들었어요. "
-                    "보일러, 변기, 창문, 전등처럼 고장 난 물건 이름과 어떻게 안 되는지 함께 말씀해 주시겠어요?"
-                )
+                loc_m = self.LOCATION.search(text)
+                if loc_m:
+                    reply = (
+                        f"{loc_m.group(0)}의 어느 시설물이나 부위에 문제가 있으신가요? "
+                        "천장, 벽, 바닥, 수전, 변기, 전등처럼 구체적으로 말씀해 주시면 정확히 안내해 드릴게요."
+                    )
+                else:
+                    reply = (
+                        "죄송하지만 어떤 시설물인지 잘 못 알아들었어요. "
+                        "보일러, 변기, 창문, 전등처럼 고장 난 물건 이름과 어떻게 안 되는지 함께 말씀해 주시겠어요?"
+                    )
                 self._record_history("Assistant", reply)
                 return reply
             # 두 번 넘게 못 찾으면 항목 없이 진행 (판정은 '점검 후 결정')
@@ -439,7 +456,10 @@ class DialogueOrchestrator:
         r"보일러|변기|세면|욕조|샤워|싱크|씽크|개수대|렌지|후드|가스|쿡탑|인덕션|도어\s?[록락]|현관문|인터폰|비디오폰|월패드|"
         r"분전반|두꺼비집|차단기|세탁기|환풍기|배기팬|분배기|계량기"
     )
-    LEAK = re.compile(r"누수|새요|새는|샌다|새서|새고|물이?\s?(?:떨어|흘러|흐르|스며|번져|고여)|젖|축축")
+    LEAK = re.compile(
+        r"누수|새요|새는|샌다|새서|새고|새네|새는데|자꾸\s?새|(?<![가-힣])새(?:$|[\s,.!?~])|"
+        r"물이?\s?(?:새|세|떨어|흘러|흐르|스며|번져|고여)|젖|축축"
+    )
     # 누수 지점: 천장·벽·바닥 같은 면인지, 수전·배관 같은 설비인지
     LEAK_SPOT = re.compile(
         r"천[장정]|벽|바닥|수전|수도\s?꼭지|꼭지|배관|파이프|호스|변기|세면|싱크|씽크|욕조|샤워|보일러|분배기|창|샷시|에어컨|배수|하수구|트랩"
@@ -551,9 +571,18 @@ class DialogueOrchestrator:
 
     def _select_facility(self, user_text: str, device: Optional[str] = None) -> bool:
         """RAG로 기준표 항목을 골라 세션에 넣는다. 찾으면 True."""
+        # LLM이 '욕실', '거실'처럼 공간 이름만 device로 뽑은 경우 설비명으로 쓰지 않는다
+        if device and self.LOCATION.fullmatch(device.strip()):
+            device = None
         query = " ".join(filter(None, [device, user_text]))
         candidates = search_facility(query)
         chosen = candidates[0] if candidates else None
+        # 공간 이름만 있고 구체적 부위·설비 단서가 없는 저신뢰 매칭은 억지로 확정하지 않는다
+        if chosen and chosen.get("score", 0) < 6.0 and not (
+            self.LEAK_SPOT.search(query) or self.SELF_LOCATED.search(query) or self.LOCATION_DEPENDENT.search(query)
+        ):
+            chosen = None
+            candidates = []
         if chosen and self._is_ambiguous(candidates) and self.use_llm and self.llm:
             # 1·2순위가 비슷해 헷갈릴 때만 LLM이 검색 후보 중에서 고른다 (없는 항목을 지어내지 못함)
             idx = self.llm.choose_facility(user_text, candidates)
@@ -651,6 +680,22 @@ class DialogueOrchestrator:
         )
         if self._claims_since_move_in(user_text):
             self.session.claims_since_move_in = True
+
+        # 대화 중 새로운 구체적 부위·설비('욕실 천장', '싱크대 배관' 등)가 나오면 누적 발화로 RAG를 재검증해 오매칭을 자동 교정한다
+        if (
+            self.LEAK_SPOT.search(user_text)
+            or self.SELF_LOCATED.search(user_text)
+            or self.LOCATION_DEPENDENT.search(user_text)
+        ):
+            combined_fac = rag.retriever._normalize_stt_query(f"{self.session.facility_text} {user_text}".strip())
+            re_cands = search_facility(combined_fac)
+            cur_score = self.session.facility_candidates[0]["score"] if self.session.facility_candidates else 0.0
+            if re_cands and re_cands[0]["id"] != self.session.facility_item_id and (
+                not self.session.facility_item_id or re_cands[0]["score"] >= cur_score * 1.25
+            ):
+                self.session.facility_text = combined_fac
+                self.session.symptom = f"{self.session.symptom or ''} {user_text}".strip()
+                self._select_facility(combined_fac)
 
         # 원인을 모른다고 직접 말하면 바로 판정하지 않고, 집에서 해 볼 수 있는 확인 방법을 먼저 안내한 뒤 결과를 듣는다 (1회).
         # 이미 확인 질문(LLM 추가 질문 또는 확인 방법 안내)을 한 뒤의 답("응", "네 해봤어요")은 모른다는 말이 아니므로 안내하지 않는다.

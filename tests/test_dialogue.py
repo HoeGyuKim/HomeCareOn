@@ -691,3 +691,30 @@ def test_sh_apartments_without_parens_and_fuzzy_match():
         spoken = re.sub(r"\([^)]*\)", "", apt).strip()
         matched = tools.find_apartment(f"난 {spoken} 101동 102호 사는 권승민이야")
         assert matched is not None, f"{apt} ({spoken}) 인식 실패"
+
+
+def test_prefixed_danji_name_preserved():
+    orc, _ = talk("나 가산1단지 살고 백일동 천백삼호에 살아.", "권승민이야")
+    assert orc.state == DialogueState.ASK_FACILITY
+    assert orc.session.apartment_name == "가산1단지"
+    assert orc.session.building == "101동"
+    assert orc.session.unit == "1103호"
+    assert orc.session.resident_name == "권승민"
+
+
+def test_informal_bathroom_leak_narrows_to_ceiling():
+    orc, _ = talk("한빛센트럴 101동 1103호 권승민입니다", "욕실에 물이 자꾸새")
+    assert orc.state == DialogueState.ASK_FACILITY
+    orc.handle_utterance("어제부터 욕실 천장에서 물이 뚝뚝 떨어져")
+    assert orc.session.facility_item_id == "1-4-04"
+    assert orc.state == DialogueState.PROBE_CAUSE
+
+
+def test_probe_cause_regrounds_facility_on_specific_spot():
+    orc, _ = talk("한빛센트럴 101동 1103호 권승민입니다")
+    orc.state = DialogueState.PROBE_CAUSE
+    orc.session.facility_item_id = "1-4-29"
+    orc.session.facility_text = "욕실에 물이 자꾸새"
+    orc.session.facility_candidates = [{"id": "1-4-29", "score": 8.0}]
+    orc.handle_utterance("어제부터 욕실 천장에서 물이 뚝뚝 떨어져")
+    assert orc.session.facility_item_id == "1-4-04"
