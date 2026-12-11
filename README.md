@@ -180,6 +180,7 @@ cd frontend\defect-care; npm install; cd ..\..
 | `GEMINI_MODEL` | 루트 `.env` | 기본 `gemini-3.5-flash-lite` |
 | `GROQ_API_KEY` | 루트 `.env` | (선택) 입력 시 Groq Whisper(`whisper-large-v3-turbo`) 우선 사용, 미입력·오류 시 로컬 `faster-whisper` 자동 폴백 |
 | `WHISPER_MODEL` | 루트 `.env` | 기본 `small` (`base` 대비 한국어 동·호수 인식률 우수) |
+| `WHISPER_THREADS` | 루트 `.env` | 로컬 음성 인식 CPU 스레드 수. 기본은 CPU 코어 수(최대 8) — 너무 많으면 오히려 느려짐 |
 | `HOMECAREON_WEB_URL` | 대화 엔진 환경변수 | 기본 `http://127.0.0.1:3000` |
 | `DIALOGUE_API_URL` | `frontend/defect-care/.env.local` | 기본 `http://127.0.0.1:8100` |
 

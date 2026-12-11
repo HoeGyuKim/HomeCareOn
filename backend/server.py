@@ -13,12 +13,14 @@
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -226,6 +228,10 @@ _whisper_lock = threading.Lock()
 #   small : 6초 분량 1.5초, 위 문장 모두 정확 → 기본값
 WHISPER_MODEL = _setting("WHISPER_MODEL", "small")
 # 상담 분야 표기 예시. 없으면 '백삼동 천이백사호'를 '130,204호'로 적는 등 동·호수 인식이 흔들림
+# 로컬 음성 인식에 쓸 CPU 스레드 수 (.env 또는 환경변수 WHISPER_THREADS). 기본은 CPU 코어 수(최대 8).
+# 26.12.11 같은 5초 문장을 번갈아 반복 측정한 중앙값(18코어 PC, small int8, 인식 결과 모두 동일):
+#   라이브러리 기본값 4.7초 / 6~12스레드 3.7~3.9초 / 16스레드 4.3초 (너무 많으면 오히려 느려짐)
+WHISPER_THREADS = int(_setting("WHISPER_THREADS", str(min(os.cpu_count() or 4, 8))))
 WHISPER_PROMPT = "SH 시설물 민원 접수 상담. 103동 1204호 홍길동입니다. 보일러, 세면대, 변기, 누수, 접수해 주세요."
 
 
@@ -233,13 +239,12 @@ def _get_whisper_model():
     global _whisper_model
     with _whisper_lock:
         if _whisper_model is None:
-            import os
             from faster_whisper import WhisperModel
             _whisper_model = WhisperModel(
                 WHISPER_MODEL,
                 device="cpu",
                 compute_type="int8",
-                cpu_threads=min(8, os.cpu_count() or 4),
+                cpu_threads=WHISPER_THREADS,
             )
     return _whisper_model
 
@@ -250,7 +255,7 @@ def _preload_whisper():
     def load():
         try:
             _get_whisper_model()
-            print(f"[STT] faster-whisper '{WHISPER_MODEL}' 모델 준비 완료")
+            print(f"[STT] faster-whisper '{WHISPER_MODEL}' 모델 준비 완료 (CPU 스레드 {WHISPER_THREADS}개)")
         except Exception as e:  # 패키지 미설치 등: 음성 인식 요청 때 다시 시도
             print(f"[STT] 모델 미리 불러오기 실패: {e}")
 
@@ -282,12 +287,32 @@ def _preload_whisper():
     threading.Thread(target=prewarm_tts, daemon=True).start()
 
 
+def _transcribe(path: str) -> Dict[str, Any]:
+    model = _get_whisper_model()
+    segments, info = model.transcribe(
+        path,
+        language="ko",
+        beam_size=1,
+        condition_on_previous_text=False,
+        without_timestamps=True,
+        vad_filter=True,
+        vad_parameters=dict(min_silence_duration_ms=400),
+        initial_prompt=WHISPER_PROMPT,
+    )
+    # segments는 지연 생성기라 실제 인식은 여기서 일어난다 (그래서 이 함수 전체를 스레드에서 돌린다)
+    text = " ".join(segment.text for segment in segments).strip()
+    return {
+        "text": text,
+        "language": info.language,
+        "probability": round(float(info.language_probability), 3),
+    }
+
+
 @app.post("/api/stt")
 async def post_stt(file: UploadFile = File(...)):
     """자연스러운 한국어 음성 인식 (GROQ_API_KEY 설정 시 Groq Whisper 우선, 없으면 로컬 faster-whisper)
     - 브라우저 녹음 파일(webm/wav/mp3/m4a) 또는 실제 전화 녹음 파일을 전송받아 텍스트로 변환
     """
-    import os
     import tempfile
 
     content = await file.read()
@@ -321,23 +346,9 @@ async def post_stt(file: UploadFile = File(...)):
         tmp_path = tmp.name
 
     try:
-        model = _get_whisper_model()
-        segments, info = model.transcribe(
-            tmp_path,
-            language="ko",
-            beam_size=1,
-            condition_on_previous_text=False,
-            without_timestamps=True,
-            vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=400),
-            initial_prompt=WHISPER_PROMPT,
-        )
-        text = " ".join([segment.text for segment in segments]).strip()
-        return {
-            "text": text,
-            "language": info.language,
-            "probability": round(float(info.language_probability), 3),
-        }
+        # 로컬 음성 인식은 CPU를 몇 초씩 쓰므로 별도 스레드에서 돌린다.
+        # 이벤트 루프에서 바로 돌리면 인식하는 동안 TTS·대화 등 다른 요청이 모두 멈춘다.
+        return await run_in_threadpool(_transcribe, tmp_path)
     except Exception as e:
         raise HTTPException(500, f"STT 처리 실패: {str(e)}")
     finally:

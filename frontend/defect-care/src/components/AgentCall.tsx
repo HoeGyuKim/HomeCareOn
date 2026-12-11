@@ -115,7 +115,8 @@ function splitSpeechSentences(text: string): string[] {
 }
 
 // STT 녹음: 말한 뒤 이만큼 조용하면 끝난 것으로 보고 자동 전송 / 말이 없으면 취소 / 한 번에 최대 녹음 시간
-const SILENCE_MS = 1100;
+// 26.12.11 1.1초 → 0.8초: 턴마다 0.3초 단축. 더 짧으면 '백삼동… 천이백사호'처럼 잠깐 쉬는 말이 중간에 끊길 수 있음
+const SILENCE_MS = 800;
 const NO_SPEECH_MS = 8000;
 const MAX_RECORD_MS = 20000;
 
