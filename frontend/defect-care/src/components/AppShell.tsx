@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, ClipboardList, LayoutDashboard, Menu, PhoneCall, PlusCircle, Wrench, X } from "lucide-react";
+import { Building2, ClipboardList, LayoutDashboard, Menu, PhoneCall, PlusCircle, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
@@ -70,15 +70,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const sidebar = (
     <nav className="flex h-full flex-col">
-      <div className="flex h-16 items-center gap-2.5 border-b border-white/10 px-5">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-blue-500">
-          <Wrench className="size-4.5 text-white" />
-        </span>
-        <div className="leading-tight">
-          <p className="text-sm font-semibold text-white">하자보수 민원센터</p>
-          <p className="text-[11px] text-slate-400">AI 접수 · 자동 배정</p>
+      <Link
+        href="/"
+        onClick={() => setOpen(false)}
+        className="block border-b border-white/10 px-4 py-4 transition-colors hover:bg-white/[0.03]"
+      >
+        <div className="inline-flex items-center rounded-xl bg-white px-3 py-2 shadow-sm">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/sh-logo.png" alt="SH 서울주택도시개발공사" className="h-6 w-auto object-contain" />
         </div>
-      </div>
+        <div className="mt-2.5 leading-tight">
+          <p className="text-sm font-semibold tracking-tight text-white">SH AI 민원접수 시스템</p>
+          <p className="text-[11px] text-emerald-300/90">HomeCareOn · AI 음성 접수 · 자동 배정</p>
+        </div>
+      </Link>
       <ul className="flex-1 space-y-1 p-3">
         <Suspense fallback={null}>
           <NavLinks onNavigate={() => setOpen(false)} />
@@ -124,7 +129,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:h-16 lg:px-8">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-t-2 border-t-[#54A820] border-b border-slate-200 bg-white/90 px-4 backdrop-blur lg:h-16 lg:px-8">
           <button
             onClick={() => setOpen(true)}
             className="-ml-1 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden"
@@ -132,6 +137,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           >
             <Menu className="size-5" />
           </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/sh-logo.png" alt="SH" className="h-5 w-auto shrink-0 object-contain lg:hidden" />
           <h1 className="truncate text-base font-semibold text-slate-900 lg:text-lg">
             <Suspense fallback={null}>
               <PageTitle />

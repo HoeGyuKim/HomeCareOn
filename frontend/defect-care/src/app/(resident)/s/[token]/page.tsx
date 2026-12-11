@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarCheck, CalendarX, Camera, ChevronLeft, ChevronRight, CircleCheck, House, Loader2, Wrench, X } from "lucide-react";
+import { CalendarCheck, CalendarX, Camera, ChevronLeft, ChevronRight, CircleCheck, Loader2, Wrench, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/client-api";
@@ -345,9 +345,11 @@ function SchedulePick() {
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col gap-4 px-4 pt-5 pb-0">
-      <header className="flex items-center gap-2 px-1">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-blue-600"><House className="size-4 text-white" /></span>
-        <p className="text-sm font-semibold text-slate-900">SH 시설물 접수센터</p>
+      <header className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/sh-logo.png" alt="SH 서울주택도시개발공사" className="h-5 w-auto shrink-0 object-contain" />
+        <span className="h-3.5 w-px bg-slate-200" aria-hidden="true" />
+        <p className="text-xs font-semibold text-slate-800">AI 민원접수 시스템</p>
       </header>
       {children}
     </div>

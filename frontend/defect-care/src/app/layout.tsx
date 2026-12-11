@@ -9,8 +9,8 @@ const notoKr = Noto_Sans_KR({
 });
 
 export const metadata: Metadata = {
-  title: "하자보수 민원 접수 시스템",
-  description: "AI 전화 접수 · 자동 업체 배정 · 처리 현황 관리",
+  title: "SH AI 민원접수 시스템",
+  description: "SH 서울주택도시개발공사 AI 음성 시설물 민원 접수 · 비용부담 판정 · 자동 업체 배정 시스템",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

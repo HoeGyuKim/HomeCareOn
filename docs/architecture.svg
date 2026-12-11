@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="Noto Sans KR, Malgun Gothic, Apple SD Gothic Neo, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.06" />
+    </filter>
+  </defs>
+
+  <!-- Card Background (light surface works cleanly on both light & dark GitHub themes) -->
+  <rect x="4" y="4" width="952" height="552" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5" />
+
+  <!-- Connectors -->
+  <g fill="none" stroke="#475569" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 거주자 -> STT -->
+    <path d="M 480 92 L 480 128" marker-end="url(#arrow)" />
+    <!-- STT -> 대화 오케스트레이터 -->
+    <path d="M 480 196 L 480 232" marker-end="url(#arrow)" />
+
+    <!-- 대화 오케스트레이터 -> Row 4 distribution bus -->
+    <path d="M 480 304 L 480 326" />
+    <path d="M 129 326 L 825 326" />
+    <path d="M 129 326 L 129 348" marker-end="url(#arrow)" />
+    <path d="M 359 326 L 359 348" marker-end="url(#arrow)" />
+    <path d="M 589 326 L 589 348" marker-end="url(#arrow)" />
+    <path d="M 825 326 L 825 348" marker-end="url(#arrow)" />
+
+    <!-- TTS -> 거주자 (left return channel) -->
+    <path d="M 129 420 L 129 438 L 16 438 L 16 60 L 336 60" marker-end="url(#arrow)" />
+
+    <!-- 접수 티켓 & 관리자 웹 -> 담당 보수 업체 -->
+    <path d="M 760 420 L 760 440 L 589 440 L 589 456" marker-end="url(#arrow)" />
+
+    <!-- 접수 티켓 & 관리자 웹 <-> 문자 일정 조율 -->
+    <path d="M 812 420 L 812 456" marker-end="url(#arrow)" />
+    <path d="M 848 460 L 848 424" marker-end="url(#arrow)" />
+
+    <!-- 문자 일정 조율 <-> 거주자 (right return channel) -->
+    <path d="M 936 492 L 946 492 L 946 60 L 624 60" marker-end="url(#arrow)" />
+  </g>
+
+  <!-- Row 1: 거주자 -->
+  <g filter="url(#shadow)">
+    <rect x="340" y="28" width="280" height="64" rx="12" fill="#f1eee8" stroke="#8a8578" stroke-width="1.8" />
+    <text x="480" y="55" text-anchor="middle" font-size="15" font-weight="700" fill="#2f2d26">거주자</text>
+    <text x="480" y="76" text-anchor="middle" font-size="12.5" fill="#57534a">전화 · 웹 마이크 · 문자 링크</text>
+  </g>
+
+  <!-- Row 2: STT -->
+  <g filter="url(#shadow)">
+    <rect x="340" y="132" width="280" height="64" rx="12" fill="#ecebff" stroke="#5b4fc4" stroke-width="1.8" />
+    <text x="480" y="159" text-anchor="middle" font-size="15" font-weight="700" fill="#2c2580">STT (faster-whisper)</text>
+    <text x="480" y="180" text-anchor="middle" font-size="12.5" fill="#4338ca">음성 → 텍스트 + 오인식 보정</text>
+  </g>
+
+  <!-- Row 3: 대화 오케스트레이터 -->
+  <g filter="url(#shadow)">
+    <rect x="320" y="236" width="320" height="68" rx="12" fill="#e0f3ec" stroke="#1f7a5c" stroke-width="1.8" />
+    <text x="480" y="265" text-anchor="middle" font-size="15" font-weight="700" fill="#0f4a37">대화 오케스트레이터</text>
+    <text x="480" y="287" text-anchor="middle" font-size="12.5" fill="#166534">상태머신 + Gemini 3.5 Flash-Lite</text>
+  </g>
+
+  <!-- Row 4: 4 Modules -->
+  <g filter="url(#shadow)">
+    <!-- Col 1: TTS -->
+    <rect x="24" y="352" width="210" height="68" rx="12" fill="#ecebff" stroke="#5b4fc4" stroke-width="1.8" />
+    <text x="129" y="381" text-anchor="middle" font-size="14.5" font-weight="700" fill="#2c2580">TTS (edge-tts)</text>
+    <text x="129" y="402" text-anchor="middle" font-size="12" fill="#4338ca">실시간 스트리밍 · 사전 캐싱</text>
+
+    <!-- Col 2: 수선유지 RAG -->
+    <rect x="254" y="352" width="210" height="68" rx="12" fill="#e0f3ec" stroke="#1f7a5c" stroke-width="1.8" />
+    <text x="359" y="381" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0f4a37">수선유지 RAG</text>
+    <text x="359" y="402" text-anchor="middle" font-size="12" fill="#166534">457개 기준표 · 긴급도 분류</text>
+
+    <!-- Col 3: 세대 · SH 단지 DB -->
+    <rect x="484" y="352" width="210" height="68" rx="12" fill="#e0f3ec" stroke="#1f7a5c" stroke-width="1.8" />
+    <text x="589" y="381" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0f4a37">세대 · SH 666개 단지 DB</text>
+    <text x="589" y="402" text-anchor="middle" font-size="12" fill="#166534">단지명 → 자치구 자동 매핑</text>
+
+    <!-- Col 4: 접수 티켓 & 관리자 웹 -->
+    <rect x="714" y="352" width="222" height="68" rx="12" fill="#e0f3ec" stroke="#1f7a5c" stroke-width="1.8" />
+    <text x="825" y="381" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0f4a37">접수 티켓 &amp; 관리자 웹</text>
+    <text x="825" y="402" text-anchor="middle" font-size="12" fill="#166534">지역 대시보드 · 정보 수정</text>
+  </g>
+
+  <!-- Row 5: 업체 & 문자 조율 -->
+  <g filter="url(#shadow)">
+    <rect x="484" y="460" width="210" height="64" rx="12" fill="#f1eee8" stroke="#8a8578" stroke-width="1.8" />
+    <text x="589" y="487" text-anchor="middle" font-size="14.5" font-weight="700" fill="#2f2d26">담당 보수 업체 · 기사</text>
+    <text x="589" y="508" text-anchor="middle" font-size="12" fill="#57534a">자동 배정 · 현장 출동</text>
+
+    <rect x="714" y="460" width="222" height="64" rx="12" fill="#e0f3ec" stroke="#1f7a5c" stroke-width="1.8" />
+    <text x="825" y="487" text-anchor="middle" font-size="14.5" font-weight="700" fill="#0f4a37">문자 일정 조율 (/s/token)</text>
+    <text x="825" y="508" text-anchor="middle" font-size="12" fill="#166534">일정 선택 · 현장 사진 첨부</text>
+  </g>
+
+  <!-- Legend -->
+  <g transform="translate(24, 488)">
+    <rect x="0" y="0" width="14" height="14" rx="3" fill="#ecebff" stroke="#5b4fc4" stroke-width="1.2" />
+    <text x="20" y="11" font-size="11.5" fill="#475569">음성 처리 (STT · TTS)</text>
+
+    <rect x="148" y="0" width="14" height="14" rx="3" fill="#e0f3ec" stroke="#1f7a5c" stroke-width="1.2" />
+    <text x="168" y="11" font-size="11.5" fill="#475569">AI 엔진 · RAG · 웹</text>
+
+    <rect x="292" y="0" width="14" height="14" rx="3" fill="#f1eee8" stroke="#8a8578" stroke-width="1.2" />
+    <text x="312" y="11" font-size="11.5" fill="#475569">거주자 · 보수 업체</text>
+  </g>
+</svg>

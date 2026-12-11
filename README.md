@@ -28,19 +28,11 @@
 ![LLM](https://img.shields.io/badge/LLM-Gemini%203.5%20Flash--Lite-4285F4?style=flat-square&logo=google)
 ![RAG](https://img.shields.io/badge/RAG-457%20Repair%20Rules-1f7a5c?style=flat-square)
 ![Apartments](https://img.shields.io/badge/SH%20Complexes-666%20Real%20%2B%2020%20Demo-5b4fc4?style=flat-square)
-![Tests](https://img.shields.io/badge/pytest-126%20passed-2ea44f?style=flat-square)
+![Tests](https://img.shields.io/badge/pytest-163%20passed-2ea44f?style=flat-square)
 
 ---
 
-## 5분 발표 가이드 (목차)
-
-| 시간 | 발표 순서 | 핵심 메시지 |
-|---|---|---|
-| `0:00 ~ 1:00` | [1. 문제 정의 & 왜 필요한가](#1-문제-정의--왜-필요한가) | 현업 민원 접수·수선비 분쟁·업체 전달의 반복 업무를 AI 전화 한 통으로 해결 |
-| `1:00 ~ 2:30` | [2. 핵심 기능 & 서비스 흐름](#2-핵심-기능--서비스-흐름) | 음성 상담 → 비용부담 RAG 판정 → 문자 일정 조율·현장 사진 첨부 → 관리자 웹 |
-| `2:30 ~ 3:30` | [3. 시스템 구조 & 설계 원칙](#3-시스템-구조--설계-원칙) | 상태머신 + LLM 분리로 환각 없는 비용 판정, 666개 SH 실제 단지 연계 |
-| `3:30 ~ 4:20` | [4. 치열한 개선 과정 (Process)](#4-치열한-개선-과정-process) | 회의록·팀 코멘트·100건 음성 시뮬레이션·686개 단지 전수 검증 기반 반복 개선 |
-| `4:20 ~ 5:00` | [5. 확장성 · 홍보 전략 & 실행](#5-확장성--홍보-전략) | SH 외 타 임대주택·관리사무소 즉시 적용 가능, 오픈소스 공개 및 현장 홍보 |
+[1. 문제 정의](#1-문제-정의--왜-필요한가) · [2. 핵심 기능](#2-핵심-기능--서비스-흐름) · [3. 시스템 구조](#3-시스템-구조--설계-원칙) · [4. 개선 과정](#4-치열한-개선-과정-process) · [5. 확장성 · 홍보 전략](#5-확장성--홍보-전략) · [실행 및 테스트](#실행-및-테스트)
 
 ---
 
@@ -97,33 +89,7 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
 
 ## 3. 시스템 구조 & 설계 원칙
 
-```mermaid
-flowchart TD
-    R["거주자<br/>(전화 · 웹 마이크 · 문자 링크)"]
-    STT["STT (faster-whisper)<br/>음성 → 텍스트 + 오인식 보정"]
-    ORC["대화 오케스트레이터<br/>상태머신 + Gemini 3.5 Flash-Lite"]
-    TTS["TTS (edge-tts)<br/>실시간 스트리밍 + 사전 캐싱"]
-    DB["세대 · SH 666개 단지 DB<br/>단지명 → 자치구 매핑"]
-    RAG["수선유지 RAG<br/>457개 기준표 + 긴급도 분류"]
-    TKT["접수 티켓 & 관리자 웹<br/>지역 대시보드 · 정보 수정 · 사진 확인"]
-    SMS["문자 일정 조율 (/s/token)<br/>방문 일정 선택 + 현장 사진 첨부"]
-    VND["담당 보수 업체 · 기사"]
-
-    R --> STT --> ORC --> TTS --> R
-    ORC --> DB
-    ORC --> RAG
-    ORC --> TKT
-    TKT --> SMS --> R
-    SMS --> TKT
-    TKT --> VND
-
-    classDef voice fill:#ecebff,stroke:#5b4fc4,color:#2c2580
-    classDef server fill:#e0f3ec,stroke:#1f7a5c,color:#0f4a37
-    classDef human fill:#f1eee8,stroke:#8a8578,color:#3a372f
-    class STT,TTS voice
-    class ORC,DB,RAG,TKT,SMS server
-    class R,VND human
-```
+![HomeCareOn 시스템 구조](docs/architecture.svg)
 
 ### 핵심 설계 원칙
 
@@ -160,7 +126,7 @@ flowchart TD
      - 인사말(`안녕`)·단지명 일부(`한빛`)가 계약자 성함으로 오인식되던 버그 수정
   4. **SH 실제 666개 단지 연동 & 전수 검증**:
      - 공공데이터 CSV(`서울주택도시공사_공공주택 현황`) 666개 단지 반영 과정에서 436개 단지에 `(임대)` 등 괄호가 포함된 문제 발견 → 괄호 생략 매칭 + 자모 유사도(`한밑센트럴` → `한빛센트럴`) 적용
-     - **686개 전체 단지(실제 666 + 시연 20) 전수 인식 테스트** 포함 **`pytest` 126개 테스트 전체 통과**
+     - **686개 전체 단지(실제 666 + 시연 20) 전수 인식 테스트** 포함 **`pytest` 163개 테스트 전체 통과**
 
 ---
 
@@ -173,7 +139,7 @@ flowchart TD
 ### 사내 · 동종 분야 홍보 전략
 1. **GitHub 오픈소스 공개 및 실행 가이드 완비**: `.env`에 Gemini 키가 없어도 규칙 모드로 즉시 체험 가능하도록 구성해 타 팀·관리사무소 담당자가 3분 내에 로컬 실행·검증 가능
 2. **실무 페인포인트 중심 데모 시나리오 제공**: [시연 세대](#실행-및-테스트)와 실제 통화 모드 버튼을 통해 보일러 누수·동파·개인 가전 차단·입주일 경과 민원·문자 사진 첨부까지 1회 시연으로 효용성 전달
-3. **공공데이터 + 표준 기준표 기반 재사용성 강조**: 특정 사내 DB에 종속되지 않는 오픈 스키마와 126개 자동 테스트 스위트로 유지보수 신뢰성 확보
+3. **공공데이터 + 표준 기준표 기반 재사용성 강조**: 특정 사내 DB에 종속되지 않는 오픈 스키마와 163개 자동 테스트 스위트로 유지보수 신뢰성 확보
 
 ---
 
@@ -220,7 +186,7 @@ cd frontend\defect-care; npm install; cd ..\..
 
 ```powershell
 .venv\Scripts\python -m pytest
-# 126 passed (RAG 판정 · 대화 상태머신 · 686개 단지 전수 인식 · API/TTS 정제)
+# 163 passed (RAG 판정 · 대화 상태머신 · 686개 단지 전수 인식 · API/TTS 정제)
 ```
 
 ### 5. 디렉토리 구조
@@ -235,7 +201,7 @@ HomeCareOn/
 ├── knowledge/               # 수선비 기준표(457항목), SH 공공주택 666개 단지(sh_apartments.json)
 ├── docs/meetings/           # 프로젝트 회의록
 ├── team_comment             # 팀원 간 테스트 피드백 및 수정 이력
-└── tests/                   # pytest 자동화 테스트 (126개)
+└── tests/                   # pytest 자동화 테스트 (163개)
 ```
 
 </details>
