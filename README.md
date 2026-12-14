@@ -76,7 +76,7 @@ SH공사 등 공공임대주택 시설물 민원 현장은 **거주자 · 담당
 ### 전체 업무 흐름 (End-to-End)
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["거주자 전화<br/>(웹 마이크)"] --> B["AI 상담<br/>본인 확인 · 증상 · 경위"]
     B --> C["수선유지 RAG<br/>비용 부담 판정"]
     C -->|접수 동의| D["민원 등록<br/>업체 자동 배정"]
@@ -122,7 +122,6 @@ flowchart LR
 
 ```mermaid
 stateDiagram-v2
-    direction LR
     IDENTIFY_RESIDENT: 본인 확인<br/>단지·동·호수·성함
     ASK_FACILITY: 시설물 청취<br/>위치·범위 좁히기
     PROBE_CAUSE: 경위 확인<br/>노후·파손·동파 등
