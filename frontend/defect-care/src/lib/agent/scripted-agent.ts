@@ -6,7 +6,7 @@ import "server-only";
 import { APARTMENTS } from "../mock-data";
 import { extractDongHo, extractName, extractPhone, normalizeName } from "../normalize";
 import { quickPolicyCheck, SITE_CHECK_DECISION } from "../policy/rules";
-import { classifyDefect, classifyUrgency } from "../services/call-analyzer/rule-based";
+import { classifyDefect, classifyUrgency, LEAK } from "../services/call-analyzer/rule-based";
 import { recordDecision, submitIntake, updateIntake, type CallSession } from "./session";
 import { ACCEPTABLE_VERDICTS } from "./types";
 
@@ -88,8 +88,6 @@ function accept(s: CallSession, advice = "") {
   return `${d.explanation}${advice} ${q ? `접수를 위해 몇 가지 여쭤보겠습니다. ${q}` : confirmText(s)}`;
 }
 
-const LEAK = /(누수|물이?.{0,6}(새|샌|떨어|쏟|흘러|뚝뚝))/;
-const SEVERE = /(계속|쏟|많이|물바다|뚝뚝|넘쳐|흥건)/;
 
 export async function scriptedTurn(s: CallSession, text: string): Promise<string> {
   if (s.step === "done") return "통화가 종료되었습니다. 새로 접수하시려면 '새 통화'를 눌러 주세요.";
@@ -117,7 +115,7 @@ export async function scriptedTurn(s: CallSession, text: string): Promise<string
     updateIntake(s, {
       description: issueText.trim(),
       defectType: decision.verdict === "MGMT_FEE" ? "COMMON" : defect.type,
-      urgency: LEAK.test(issueText) && SEVERE.test(issueText) ? "EMERGENCY" : classifyUrgency(issueText),
+      urgency: classifyUrgency(issueText),
     });
 
     if (!ACCEPTABLE_VERDICTS.includes(decision.verdict)) {

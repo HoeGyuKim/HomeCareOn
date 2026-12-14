@@ -92,13 +92,13 @@ export const URGENCY_CRITERIA: { value: Urgency; label: string; badgeClass: stri
     value: "EMERGENCY",
     label: "긴급",
     badgeClass: "bg-red-600 text-white",
-    criteria: "가스 냄새·누출, 누전·감전·스파크·타는 냄새·연기, 큰 누수(쏟아짐·넘침), 갇힘, 세대 전체 정전",
+    criteria: "가스 냄새·누출, 누전·감전·스파크·타는 냄새·연기, 큰 누수(쏟아짐·넘침·계속 샘), 천장·윗집에서 새는 물, 전기 설비(전등·콘센트·분전반) 근처 누수, 갇힘, 세대 전체 정전",
   },
   {
     value: "HIGH",
     label: "높음",
     badgeClass: "bg-orange-100 text-orange-800",
-    criteria: "일반 누수(물 떨어짐·흐름), 난방·온수 불량, 부분 정전, 문·창문 잠금 불량",
+    criteria: "그 밖의 누수(수전·배관·세면대 등에서 물 샘·고임), 난방·온수 불량, 부분 정전, 문·창문 잠금·열림 불량, 변기 막힘",
   },
   {
     value: "NORMAL",

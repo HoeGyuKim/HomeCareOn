@@ -16,7 +16,16 @@ const DEFECT_KEYWORDS: [DefectType, string[]][] = [
   ["COMMON", ["엘리베이터", "승강기", "주차장", "복도", "계단", "놀이터", "공용", "옥상", "경비실", "관리동"]],
 ];
 
-const EMERGENCY_WORDS = ["쏟아", "물바다", "누전", "정전", "화재", "불꽃", "연기", "가스", "갇혔", "감전", "침수", "폭발"];
+// 긴급도 기준은 대화 엔진(backend/dialogue/tools.py urgency_of)·URGENCY_CRITERIA와 같게 유지
+const DANGER = /가스\s?(냄새|새)|누전|감전|스파크|불꽃|화재|폭발|타는\s?냄새|연기|갇혔|갇힘|집\s?전체.{0,6}(정전|전기)/;
+/** 물이 새는 상황. '물이 뚝뚝 떨어져'처럼 사이에 말이 끼어도 잡고, STT가 '새요'를 '세요'로 적는 경우도 포함 */
+export const LEAK =
+  /누수|물바다|침수|물(?:이|방울|기)?[^.?!]{0,10}?(?:새[요어고는서네]|샌다|샙니|샜|떨어|흘러|흐르|스며|고여|고인|뚝뚝|똑똑|맺혀|쏟|넘쳐|콸콸)|물(?:이|방울)?\s?(?:세요|세고|세는|센다|세서|세네)/;
+const NOT_LEAK = /(누수|새는\s?(것|거))\S{0,2}\s?(아니|없)/;
+/** 누수 중 바로 출동: 양이 많거나, 천장·윗집에서 떨어지거나(등기구 누전 위험), 전기 설비 근처 */
+const BIG_WATER = /쏟|넘쳐|콸콸|물바다|침수|흥건|많이|계속|멈추지\s?않|안\s?멈|안\s?그쳐/;
+const OVERHEAD_OR_ELECTRIC = /천장|천정|윗집|위층|위에서|전등|등기구|형광등|조명|콘센트|스위치|분전반|두꺼비집|차단기/;
+const URGENT = /가스|정전|전기가?\s?(안|나갔|끊)|난방|보일러|온수|뜨거운\s?물|안\s?잠겨|잠기지|안\s?열려|열리지|변기.{0,6}막/;
 const HIGH_WORDS = ["빨리", "급해", "급합", "긴급", "당장", "계속", "아이가", "노인", "추워", "안 돼요", "안돼요", "전혀"];
 const LOW_WORDS = ["급하진", "급하지 않", "천천히", "시간 될 때", "여유"];
 
@@ -49,7 +58,10 @@ export function classifyDefect(text: string): { type: DefectType; hits: number }
 }
 
 export function classifyUrgency(text: string): Urgency {
-  if (EMERGENCY_WORDS.some((w) => text.includes(w))) return "EMERGENCY";
+  if (DANGER.test(text)) return "EMERGENCY";
+  const leak = LEAK.test(text) && !NOT_LEAK.test(text);
+  if (leak && (BIG_WATER.test(text) || OVERHEAD_OR_ELECTRIC.test(text))) return "EMERGENCY";
+  if (leak || URGENT.test(text)) return "HIGH";
   if (LOW_WORDS.some((w) => text.includes(w))) return "LOW";
   if (HIGH_WORDS.some((w) => text.includes(w))) return "HIGH";
   return "NORMAL";

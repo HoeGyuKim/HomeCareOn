@@ -228,15 +228,35 @@ def inspection_note(item_id: Optional[str], move_in_date: Optional[str] = None) 
 
 # ── 접수 등록 ──────────────────────────────────
 
-EMERGENCY = re.compile(r"가스\s?(냄새|새)|누전|감전|스파크|불꽃|타는\s?냄새|연기|물이?\s?(쏟|넘쳐|콸콸|많이)|갇혔|갇힘|집\s?전체.{0,6}(정전|전기)")
-URGENT = re.compile(r"가스|누전|불꽃|타는\s?냄새|연기|물이?\s?(쏟|넘쳐|많이)|갇혔|갇힘|누수|새요|새는|샌다|물이?\s?(떨어|흘러|흐르)|정전|난방|온수|안\s?잠겨")
+# 가스·전기·화재·갇힘 등 사람이 다칠 수 있는 상황
+DANGER = re.compile(r"가스\s?(냄새|새)|누전|감전|스파크|불꽃|화재|타는\s?냄새|연기|갇혔|갇힘|집\s?전체.{0,6}(정전|전기)")
+# 물이 새는 상황. '물이 뚝뚝 떨어져'처럼 사이에 말이 끼어도 잡고, STT가 '새요'를 '세요'로 적는 경우도 포함
+LEAK = re.compile(
+    r"누수|물바다|침수"
+    r"|물(?:이|방울|기)?[^.?!]{0,10}?(?:새[요어고는서네]|샌다|샙니|샜|떨어|흘러|흐르|스며|고여|고인|뚝뚝|똑똑|맺혀|쏟|넘쳐|콸콸)"
+    r"|물(?:이|방울)?\s?(?:세요|세고|세는|센다|세서|세네)"
+)
+NOT_LEAK = re.compile(r"(누수|새는\s?(것|거))\S{0,2}\s?(아니|없)")
+# 누수 중에서도 바로 출동이 필요한 경우: 양이 많거나, 위에서 떨어지거나(윗집·천장 → 등기구 누전 위험), 전기 설비 근처
+BIG_WATER = re.compile(r"쏟|넘쳐|콸콸|물바다|침수|흥건|많이|계속|멈추지\s?않|안\s?멈|안\s?그쳐")
+OVERHEAD_OR_ELECTRIC = re.compile(r"천장|천정|윗집|위층|위에서|전등|등기구|형광등|조명|콘센트|스위치|분전반|두꺼비집|차단기")
+URGENT = re.compile(r"가스|정전|전기가?\s?(안|나갔|끊)|난방|보일러|온수|뜨거운\s?물|안\s?잠겨|잠기지|안\s?열려|열리지|변기.{0,6}막")
 
 
 def urgency_of(text: str) -> str:
-    """접수 양식 긴급도: 안전 위험·큰 누수 → EMERGENCY, 누수·난방·보안 → HIGH, 나머지 NORMAL"""
-    if EMERGENCY.search(text or ""):
+    """접수 양식 긴급도 (관리자 웹 URGENCY_CRITERIA와 같은 기준)
+    - EMERGENCY: 가스·전기·화재·갇힘, 큰 누수(쏟아짐·계속), 천장·윗집에서 새는 물, 전기 설비 근처 누수
+    - HIGH: 그 밖의 누수, 난방·온수 불량, 부분 정전, 문 잠금·열림 불량, 변기 막힘
+    - NORMAL: 나머지 일반 수선"""
+    t = text or ""
+    if DANGER.search(t):
         return "EMERGENCY"
-    return "HIGH" if URGENT.search(text or "") else "NORMAL"
+    leak = bool(LEAK.search(t)) and not NOT_LEAK.search(t)
+    if leak and (BIG_WATER.search(t) or OVERHEAD_OR_ELECTRIC.search(t)):
+        return "EMERGENCY"
+    if leak or URGENT.search(t):
+        return "HIGH"
+    return "NORMAL"
 
 
 def _digits(s: Optional[str]) -> str:
