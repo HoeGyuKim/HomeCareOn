@@ -18,7 +18,7 @@ from .state import DialogueState, SessionData
 from .korean_number import (extract_dong_ho, extract_error_code, extract_name, extract_phone, is_short_dong,
                             danji_of, parse_korean_number, similar_korean_name)
 from .tools import (lookup_household, search_facility, decide_cost, create_ticket, mask_phone, inspection_note,
-                    find_apartment, urgency_of)
+                    find_apartment, urgency_of, defect_type_of)
 from .llm_client import GeminiClient
 
 
@@ -806,7 +806,7 @@ class DialogueOrchestrator:
         self.session.liability_reason = policy_result["basis_text"]
         self.session.liability_explanation = explanation
         self.session.resident_cost_possible = policy_result["resident_cost_possible"]
-        self.session.defect_type = policy_result.get("defect_type", "ETC")
+        self.session.defect_type = defect_type_of(policy_result.get("defect_type", "ETC"), self.session.facility_text)
         self.session.urgency = urgency_of(f"{self.session.facility_text} {self.session.cause_detail or ''}")
 
         self.state = DialogueState.ADVISE_COST

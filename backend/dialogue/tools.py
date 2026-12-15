@@ -259,6 +259,17 @@ def urgency_of(text: str) -> str:
     return "NORMAL"
 
 
+def defect_type_of(item_defect_type: str, resident_text: str) -> str:
+    """하자 유형 (업체 자동 배정·통계에 쓰임). 기본은 찾은 기준표 항목 경로로 정하지만,
+    거주자가 물이 샌다고 말했으면 누수 업체가 가야 하므로 '누수 및 배관'으로 둔다.
+    (예: 천장에서 물이 떨어짐 → 기준표는 '천정,벽체 > 도배지'로 판정, 배정은 누수 업체)
+    보일러(HVAC)·창호(DOOR_WINDOW)에서 새는 물은 그 설비 업체가 고치므로 그대로 둔다."""
+    t = resident_text or ""
+    if item_defect_type in ("WALL_FLOOR", "ELECTRIC", "ETC", None, "") and LEAK.search(t) and not NOT_LEAK.search(t):
+        return "LEAK_PIPE"
+    return item_defect_type or "ETC"
+
+
 def _digits(s: Optional[str]) -> str:
     return re.sub(r"\D", "", s or "")
 

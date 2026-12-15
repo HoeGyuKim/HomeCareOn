@@ -50,10 +50,38 @@ function newToken(): string {
 
 const maskName = (n: string) => (n.length <= 2 ? n[0] + "*" : n[0] + "*".repeat(n.length - 2) + n.at(-1));
 
-/** 민원 내용에서 시설물 이름 (대화 엔진이 '[화장실 > 세면기 > 배수트랩,배수관] …' 형식으로 넣음) */
-function facilityOf(c: Complaint): string {
-  const m = c.description.match(/^\[([^\]]+)\]/);
-  return m ? m[1].split(" > ").at(-1)!.trim() : DEFECT_LABEL[c.defectType];
+/**
+ * 민원 내용에서 시설물 이름. 대화 엔진은 '[1단지 3동] / [화장실 > 세면기 > 배수트랩,배수관] / …' 형식으로 넣으므로
+ * 앞쪽 [ ] 묶음 중 단지·동 표시('[1단지 3동]')는 건너뛰고 기준표 항목 경로의 마지막 이름을 쓴다.
+ */
+export function facilityOf(c: Pick<Complaint, "description" | "defectType">): string {
+  for (const m of c.description.matchAll(/\[([^\]]+)\]/g)) {
+    const inner = m[1].trim();
+    if (/^\d+단지(\s*\d+동)?$/.test(inner)) continue;
+    const name = inner.split(" > ").at(-1)!.trim();
+    // 천장에서 물이 새는데 기준표 항목이 '도배지'인 경우처럼, 누수 건은 거주자가 말한 위치로 '천장 누수'라고 부른다
+    if (c.defectType === "LEAK_PIPE" && !LEAK_ITEM.test(inner)) return leakLabel(c.description);
+    if (name) return name;
+  }
+  return c.defectType === "LEAK_PIPE" ? leakLabel(c.description) : DEFECT_LABEL[c.defectType];
+}
+
+const LEAK_ITEM = /배관|배수|급수|급탕|수전|누수|방수|트랩|변기|세면|욕조|샤워|씽크|싱크/;
+const LEAK_PLACE: [RegExp, string][] = [
+  [/천장|천정|윗집|위층/, "천장"],
+  [/벽/, "벽"],
+  [/바닥/, "바닥"],
+  [/베란다|발코니/, "베란다"],
+  [/욕실|화장실/, "욕실"],
+  [/주방|부엌/, "주방"],
+  [/창문|창틀|샷시|새시/, "창문"],
+];
+
+function leakLabel(description: string): string {
+  // 기준표 경로([ ... ])는 빼고 거주자 말에서 위치를 찾는다
+  const said = description.replace(/\[[^\]]*\]/g, " ");
+  const place = LEAK_PLACE.find(([re]) => re.test(said))?.[1];
+  return place ? `${place} 누수` : "누수";
 }
 
 function history(c: Complaint, note: string, actor: "ADMIN" | "SYSTEM", status = c.status) {
