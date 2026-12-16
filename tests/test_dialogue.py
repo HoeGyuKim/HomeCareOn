@@ -777,3 +777,30 @@ def test_protest_aninde_does_not_close_as_understood():
     reply = orc.handle_utterance("이게 내가 무리를 줘서 연것도 아닌데 깨졌다니까?")
     assert "이해해 주셔서 감사합니다" not in reply
     assert orc.state == DialogueState.ADVISE_COST
+
+
+def test_danji_with_particle_and_name_preserved():
+    orc, _ = talk("안녕. 내 이름은 권승민이고 나는 한미 센트럴의 백일동 백이십삼호에 살고 있어.")
+    assert orc.session.apartment_name == "한빛센트럴"
+    assert orc.session.building == "101동"
+    assert orc.session.unit == "123호"
+    assert orc.session.resident_name == "권승민"
+    assert orc.state == DialogueState.ASK_FACILITY
+
+
+def test_unregistered_danji_fallback_does_not_swallow_sentence():
+    orc, _ = talk("안녕. 내 이름은 권승민이고 나는 미등록 센트럴의 백일동 백이십삼호에 살고 있어.")
+    assert orc.session.apartment_name == "미등록센트럴"
+    assert orc.session.resident_name == "권승민"
+    assert orc.state == DialogueState.ASK_FACILITY
+
+
+def test_toilet_floor_leak_does_not_match_wallpaper():
+    orc, replies = talk(
+        "한빛센트럴 101동 123호 권승민입니다",
+        "어 우리 집에 욕실에서 물이 새고 있어.",
+        "변기에서 변기 바닥에서 물이 새고 있어.",
+    )
+    assert orc.session.facility_item_id != "1-1-02"
+    assert "양변기" in (orc.session.facility_name or "")
+    assert "위층에서 내려오는" not in replies[-1]

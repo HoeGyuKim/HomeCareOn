@@ -140,7 +140,7 @@ def rag_decide(body: DecideRequest):
 
 
 _tts_cache: Dict[tuple[str, str, str], bytes] = {}
-_TTS_CACHE_MAX = 128
+_TTS_CACHE_MAX = 256
 
 _TTS_DIGIT = str.maketrans("0123456789", "공일이삼사오육칠팔구")
 
@@ -149,10 +149,17 @@ _PREWARM_PHRASES = [
     "살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 말씀해 주세요.",
     "안녕하세요, SH 시설물 접수센터입니다. 살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 말씀해 주세요.",
     "살고 계신 단지와 동, 호수, 그리고 계약자분 성함을 함께 말씀해 주세요.",
+    "거주하시는 동, 호수와 성함을 다시 말씀해 주세요.",
+    "살고 계신 단지와 동, 호수, 그리고 성함을 다시 말씀해 주세요.",
     "거주하시는 단지 이름을 말씀해 주세요.",
     "예를 들어 한빛센트럴, 푸른숲마을처럼 말씀해 주세요.",
     "집 안에서 어떤 시설물에 문제가 있으신가요?",
+    "댁내 어떤 시설물에 문제가 있으신가요?",
+    "죄송하지만 어떤 시설물인지 잘 못 알아들었어요.",
+    "보일러, 변기, 창문, 전등처럼 고장 난 물건 이름과 어떻게 안 되는지 함께 말씀해 주시겠어요?",
+    "물이 새고 있으시군요, 많이 불편하시겠습니다.",
     "네, 천천히 확인해 보시고 결과 말씀해 주세요. 기다리고 있겠습니다.",
+    "기사님 방문 점검 접수를 진행해 드릴까요?",
     "네, 접수를 위해 몇 가지만 더 여쭤볼게요.",
     "방문 일정 문자를 받으실 휴대폰 번호를 말씀해 주세요.",
     "죄송합니다. 방문 일정 문자를 받으실 휴대폰 번호를 다시 한번 말씀해 주세요.",
@@ -160,10 +167,16 @@ _PREWARM_PHRASES = [
     "담당 직원이 업체와 방문 일정을 조율한 뒤, 등록된 휴대폰 번호로 가능한 날짜를 문자 보내드릴게요.",
     "문자 속 링크에서 편하신 날짜를 골라 주시고, 참고할 수 있는 현장 사진도 함께 첨부해 주시면 방문 일정이 확정됩니다. 이용해 주셔서 감사합니다.",
     "네, 방문 점검 접수를 해드리도록 하겠습니다. 담당 직원이 업체와 방문 일정을 조율한 뒤, 등록된 휴대폰 번호로 가능한 날짜를 문자 보내드릴게요. 문자 속 링크에서 편하신 날짜를 골라 주시고, 참고할 수 있는 현장 사진도 함께 첨부해 주시면 방문 일정이 확정됩니다. 이용해 주셔서 감사합니다.",
+    "이미 접수되었습니다. 담당 직원이 업체와 방문 일정을 조율한 뒤 가능한 날짜를 문자로 보내드릴게요.",
     "네, 이해해 주셔서 감사합니다.",
     "추후 다른 시설물 문의가 있으시면 언제든 연락해 주세요. 좋은 하루 되세요.",
     "접수를 취소하였습니다.",
     "추가 문의사항이 있으시면 언제든 연락해 주세요. 좋은 하루 되세요.",
+    "불편을 드려 죄송합니다.",
+    "혹시 추가로 궁금하신 점이 있으실까요?",
+    "안내해 드린 내용처럼 거주자 부담에 해당하여 직접 수리·관리해 주셔야 합니다.",
+    "죄송하지만 개인적으로 구매하신 물품이나 가전제품은 SH 임대주택 시설물 수선 대상이 아니어서 접수가 어렵습니다.",
+    "해당 제품 제조사 고객센터나 수리점을 이용해 주시길 부탁드립니다. 감사합니다.",
 ]
 
 
@@ -310,35 +323,13 @@ def _transcribe(path: str) -> Dict[str, Any]:
 
 @app.post("/api/stt")
 async def post_stt(file: UploadFile = File(...)):
-    """자연스러운 한국어 음성 인식 (GROQ_API_KEY 설정 시 Groq Whisper 우선, 없으면 로컬 faster-whisper)
+    """자연스러운 한국어 음성 인식 (로컬 faster-whisper)
     - 브라우저 녹음 파일(webm/wav/mp3/m4a) 또는 실제 전화 녹음 파일을 전송받아 텍스트로 변환
     """
     import tempfile
 
     content = await file.read()
     filename = file.filename or "voice.webm"
-
-    groq_key = _setting("GROQ_API_KEY", "")
-    if groq_key:
-        try:
-            import httpx
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(
-                    "https://api.groq.com/openai/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {groq_key}"},
-                    files={"file": (filename, content, file.content_type or "audio/webm")},
-                    data={
-                        "model": "whisper-large-v3-turbo",
-                        "language": "ko",
-                        "prompt": WHISPER_PROMPT,
-                    },
-                )
-            if resp.status_code == 200:
-                text = resp.json().get("text", "").strip()
-                return {"text": text, "language": "ko", "probability": 1.0, "engine": "groq"}
-            print(f"[STT] Groq 응답 {resp.status_code}, 로컬 faster-whisper로 대체")
-        except Exception as e:
-            print(f"[STT] Groq 호출 실패, 로컬 faster-whisper로 대체: {e}")
 
     suffix = os.path.splitext(filename)[1] or ".webm"
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:

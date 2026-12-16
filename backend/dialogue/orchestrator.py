@@ -191,13 +191,18 @@ class DialogueOrchestrator:
         ho = nlu_result.get("ho")
         apt_in_text = find_apartment(user_text)
         if not apt_in_text:
-            compact_u = re.sub(r"\s+", "", user_text)
-            m_apt = re.search(
-                r"([가-힣0-9]+(?:마을|센트럴|아파트|타운|파크|힐스|자이|래미안|푸르지오|캐슬|아이파크|휴먼시아|행복주택))",
-                compact_u,
-            )
+            _APT_SUFFIX = r"(?:마을|센트럴|아파트|타운|파크|힐스|자이|래미안|푸르지오|캐슬|아이파크|휴먼시아|행복주택)"
+            _APT_STOP = {
+                "나는", "내가", "저는", "제가", "여기는", "여긴", "거기는", "거긴",
+                "저희는", "저희", "우리", "지금", "현재", "그냥", "이름은", "사는",
+            }
+            m_apt = re.search(rf"(?:([가-힣0-9]{{1,8}})\s+)?([가-힣0-9]{{0,10}}{_APT_SUFFIX})", user_text)
             if m_apt:
-                apt_in_text = m_apt.group(1)
+                prev_w, main_w = m_apt.group(1), m_apt.group(2)
+                if prev_w and prev_w not in _APT_STOP and not prev_w.endswith(("이고", "고", "은", "는", "이", "가")):
+                    apt_in_text = f"{prev_w}{main_w}"
+                elif len(main_w) >= 3:
+                    apt_in_text = main_w
             else:
                 m_pref_danji = re.search(r"([가-힣]{2,})\s*(\d+|[일이삼사오육칠팔구십]+)\s*단지", user_text)
                 if m_pref_danji and m_pref_danji.group(1) not in (

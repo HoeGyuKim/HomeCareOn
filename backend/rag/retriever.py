@@ -39,6 +39,7 @@ _STT_TYPO_MAP = (
     (re.compile(r"연풍"), "연통"),
     (re.compile(r"배관해서"), "배관에서"),
     (re.compile(r"물이\s?세요|물이세요"), "물이 새요"),
+    (re.compile(r"안\s?올려요"), "안 울려요"),
 )
 
 
@@ -68,9 +69,25 @@ SURFACE_HINT = re.compile(r"천[장정]|벽(?!지)")
 CEILING_DEVICE = re.compile(r"에어컨|전등|형광등|조명|(?<![가-힣])등(?:이|에서|이요)?(?![가-힣])|환풍기|환기|팬|스프링클러|감지기|점검구|등기구")
 SURFACE_LEAK_BOOST = 3.0
 
+# 거주자가 구체적 설비('변기', '세면대', '보일러' 등)를 직접 말한 경우 일반 표면/거름망 별칭의 우연한 글자 겹침보다 우선한다
+_EXPLICIT_FIXTURES = (
+    (re.compile(r"변기"), re.compile(r"양변기|변기")),
+    (re.compile(r"세면"), re.compile(r"세면")),
+    (re.compile(r"욕조"), re.compile(r"욕조")),
+    (re.compile(r"샤워"), re.compile(r"샤워")),
+    (re.compile(r"보일러"), re.compile(r"보일러")),
+    (re.compile(r"싱크|씽크|개수대"), re.compile(r"씽크|싱크|주방기구")),
+    (re.compile(r"렌지\s?후드|레인지\s?후드|후드"), re.compile(r"렌지후드|레인지후드|후드")),
+    (re.compile(r"도어\s?[록락]|번호키"), re.compile(r"도어록|디지털도어록|현관문")),
+    (re.compile(r"인터폰|비디오폰|월패드"), re.compile(r"인터폰|비디오폰|월패드|홈네트워크")),
+    (re.compile(r"환풍기|배기팬"), re.compile(r"배기팬|환풍기|환기")),
+)
+FIXTURE_BOOST = 1.6
+
 
 def _clean(text: str) -> str:
     text = re.sub(r"\([^)]*\)", " ", text)
+    text = re.sub(r"(?:에서는|에서도|에서|으로는|으로)(?=[\s,.!?]|$)", " ", text)
     # 기준표는 '천정', 거주자는 주로 '천장'이라고 말한다. 글자 n-gram이 서로 안 맞으므로 한쪽으로 통일
     text = text.replace("천장", "천정")
     return re.sub(r"[^가-힣A-Za-z0-9]", "", text)
@@ -124,6 +141,7 @@ class Retriever:
         surface_leak = bool(
             LEAK_HINT.search(query) and SURFACE_HINT.search(query) and not CEILING_DEVICE.search(query)
         )
+        matched_fixtures = [item_pat for q_pat, item_pat in _EXPLICIT_FIXTURES if q_pat.search(query)]
         scored = []
         for item, doc, dl in zip(self.items, self.docs, self.lengths):
             if zone and item.zone != zone:
@@ -142,6 +160,8 @@ class Retriever:
                 s *= ROOM_MISMATCH_PENALTY
             if surface_leak and "천정,벽체" in item.path and "누수" in item.landlord_raw:
                 s *= SURFACE_LEAK_BOOST
+            if matched_fixtures and any(p.search(item.name) for p in matched_fixtures):
+                s *= FIXTURE_BOOST
             scored.append(Candidate(item, s))
         scored.sort(key=lambda c: c.score, reverse=True)
         return scored[:top_k]

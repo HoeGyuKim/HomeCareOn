@@ -168,7 +168,7 @@ def find_apartment(text: str) -> Optional[str]:
             return canonical
 
     # STT 음운 오인식 보정: 1~3어절 조합 창과 자모 유사도 매칭
-    words = [re.sub(r"(입니다|이에요|예요|이요|이야|야|요)$", "", w) for w in re.findall(r"[가-힣0-9A-Za-z-]+", text or "")]
+    words = [re.sub(r"(입니다|이에요|예요|이요|이야|에서|으로|로|의|에|은|는|이|가|을|를|야|요)$", "", w) for w in re.findall(r"[가-힣0-9A-Za-z-]+", text or "")]
     windows: List[str] = []
     for i in range(len(words)):
         for span in (1, 2, 3):
