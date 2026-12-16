@@ -816,7 +816,38 @@ class DialogueOrchestrator:
 
         self.state = DialogueState.ADVISE_COST
 
-        if self.session.liability_verdict == "TENANT_PAY":
+        if (
+            self.session.liability_verdict == "TENANT_PAY"
+            and self.session.claims_since_move_in
+            and (not self.session.move_in_date or is_recent(self.session.move_in_date))
+        ):
+            self.session.liability_verdict = "SH_REPAIR"
+            self.session.liability_party = "임대인(SH)"
+            self.session.visit_offered = True
+            if self.session.move_in_date:
+                move_in = self.session.move_in_date
+                fact_guidance = (
+                    f"고객이 입주할 때부터 발생한 문제라고 말씀하셨고, 확인된 입주일({move_in})이 "
+                    "입주 초기(1개월 이내)로 확인됨. 입주 초기 하자에 해당해 SH 부담으로 도와드릴 수 있다고 안내하고, "
+                    "점검 기사님 방문 접수를 진행해 드릴지 정중히 물어볼 것."
+                )
+                fallback = (
+                    f"확인해 보니 입주하신 지 얼마 되지 않으셔서({move_in} 입주), "
+                    "입주 초기 하자로 SH 부담 처리가 가능합니다.\n기사님 방문 점검 접수를 진행해 드릴까요?"
+                )
+            else:
+                fact_guidance = (
+                    "고객이 입주할 때부터 발생한 문제라고 말씀하심(현재 입주일 미등록 세대). "
+                    "입주 초기 하자에 해당할 수 있어 우선 SH 부담으로 안내해 드리되, "
+                    "실제 입주일 확인 및 현장 점검 결과에 따라 부담 주체가 달라질 수 있음을 알기 쉽게 설명하고 "
+                    "점검 기사님 방문 접수를 진행해 드릴지 정중히 물어볼 것."
+                )
+                fallback = (
+                    "입주하실 때부터 발생한 문제로 말씀해 주셔서 우선 SH 부담으로 안내해 드립니다. "
+                    "다만 실제 입주일 확인 및 현장 점검 결과에 따라 비용 부담이 달라질 수 있습니다.\n"
+                    "기사님 방문 점검 접수를 진행해 드릴까요?"
+                )
+        elif self.session.liability_verdict == "TENANT_PAY":
             # 거주자 부담이 명확한 사안은 무분별한 방문 점검 접수 대신 고객이 납득하고 직접 처리하도록 안내한다
             self.session.visit_offered = False
             # 입주일을 모르는 세대(DB 미등록)에는 '입주한 지 오래됐다'고 단정하지 않는다
@@ -832,17 +863,6 @@ class DialogueOrchestrator:
                     f"확인해 보니 고객님 입주일({move_in})로부터 시간이 오래 지나, "
                     f"아쉽지만 입주 초기 하자로 처리해 드리기는 어렵습니다. {explanation} "
                     "번거로우시겠지만 직접 청소·관리해 주셔야 하는 부분인데, 안내해 드린 내용이 이해되셨을까요?"
-                )
-            elif self.session.claims_since_move_in and is_recent(self.session.move_in_date):
-                self.session.visit_offered = True
-                fact_guidance = (
-                    f"고객이 입주할 때부터 그랬다고 말씀하셨고, 확인된 입주일({self.session.move_in_date})이 "
-                    "입주 초기(1개월 이내)로 확인됨. 담당 직원 및 기사님 확인 후 도와드릴 수 있다고 안내하고 "
-                    "방문 점검 접수를 진행해 드릴지 정중히 물어볼 것."
-                )
-                fallback = (
-                    f"확인해 보니 입주하신 지 얼마 되지 않으셔서({self.session.move_in_date} 입주), "
-                    "담당 직원과 기사님이 현장 확인 후 도와드릴 수 있습니다.\n기사님 방문 점검 접수를 진행해 드릴까요?"
                 )
             else:
                 fact_guidance = (
@@ -956,6 +976,18 @@ class DialogueOrchestrator:
         is_affirmative = intent == "affirmative" and not is_protest
 
         wants_visit = any(k in user_text for k in ("방문", "접수", "기사", "점검", "신청"))
+        has_more_question = (
+            not self.session.visit_offered
+            and not wants_visit
+            and not is_protest
+            and bool(re.search(r"(?:있어|있습|있네|궁금|질문|물어볼|여쭤볼|여쭐)", user_text))
+            and not re.search(r"없어|없습|없네|괜찮", user_text)
+        )
+        if has_more_question:
+            reply = "네, 어떤 점이 궁금하신가요? 편하게 말씀해 주세요."
+            self._record_history("Assistant", reply)
+            return reply
+
         acknowledged_tenant_pay = (
             not self.session.visit_offered
             and not wants_visit

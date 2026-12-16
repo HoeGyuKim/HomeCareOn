@@ -284,7 +284,7 @@ def test_since_move_in_old_date_and_persisting_complaint_closes():
 def test_tenant_pay_acknowledged_closes_without_ticket():
     orc = DialogueOrchestrator(use_llm=False)
     orc.start_call()
-    orc.handle_utterance("한빛센트럴 101동 1103호 홍길동입니다")
+    orc.handle_utterance("한빛센트럴 103동 1204호 홍길동입니다")
     orc.handle_utterance("화장실 타일에 때가 끼어 있는데, 나 입주할 때부터 그랬어")
     orc.handle_utterance("파손은 없어. 그냥 올때부터 때가 끼어있었어")
     close_reply = orc.handle_utterance("네 알겠어요 제가 청소할게요")
@@ -804,3 +804,30 @@ def test_toilet_floor_leak_does_not_match_wallpaper():
     assert orc.session.facility_item_id != "1-1-02"
     assert "양변기" in (orc.session.facility_name or "")
     assert "위층에서 내려오는" not in replies[-1]
+
+
+def test_tenant_pay_has_more_question_does_not_close():
+    orc, _ = talk(
+        "한빛센트럴 101동 1103호 권승민입니다",
+        "거실 전등에 불이 안 들어와요",
+        "어제부터 그랬고 충격은 없었어요. 전구는 교체해봤는데 안 켜져요",
+    )
+    assert orc.state == DialogueState.ADVISE_COST
+    assert orc.session.visit_offered is False
+    reply = orc.handle_utterance("응 있어")
+    assert orc.state == DialogueState.ADVISE_COST
+    assert reply == "네, 어떤 점이 궁금하신가요? 편하게 말씀해 주세요."
+    assert "이해해 주셔서 감사합니다" not in reply
+
+
+def test_since_move_in_unregistered_switches_to_sh_repair():
+    orc, replies = talk(
+        "한빛센트럴 101동 1120호 권승민입니다",
+        "거실 천장에 전등이 안 들어와요",
+        "입주할 때부터 안 들어왔어. 전등을 교체하지 않았어.",
+    )
+    assert orc.state == DialogueState.ADVISE_COST
+    assert orc.session.liability_verdict == "SH_REPAIR"
+    assert orc.session.liability_party == "임대인(SH)"
+    assert orc.session.visit_offered is True
+    assert "방문 점검" in replies[-1]
